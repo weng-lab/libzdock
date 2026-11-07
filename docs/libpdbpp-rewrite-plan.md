@@ -22,9 +22,9 @@ work log for that effort.
 | ----- | ----- |
 | 0 — Document and pin current behavior | Characterization suite complete: `test/pdb_records.cpp` (24 test cases; CRLF, zero-less charge, and continued-String behavior pinned) plus extended `test/formatting.cpp`; full suite green. Sanitizer baseline complete: the only remaining finding is the pinned AUTHOR misaligned `%2d` store; see the findings log |
 | 1 — Restructure legacy code into classes | Complete: `FieldReader` (cbcd7aa), `FieldWriter` (a6968fc), `RecordClassifier` (fd078d3), and the `PdbFormat` read (97303e4) and write (b274b94) sides are extracted and committed; `PDB` is a thin shell over them and the varargs `PDB::sscanf`/`PDB::sprintf` remain as compatibility wrappers. Table mutations were verified to fail the suite, and parse/write throughput on a 172k-record replay stays within 20% of the pre-refactor baseline. The ZDATOM overrun and truncation were fixed on this branch (df7ab1d, fb720ad); see the release status below |
-| 2 — New modern record class (C++17) | Complete: the `zdock::pdb::Record` class with typed payloads, column tables, and the shared fixed-format parser covers every record family (commits 1-8; see §4.2); the migrated-input corpus run reports 563 text mismatches in 8 signatures (ANISOU zero-vs-blank writer divergences dominate; see §4.2) — fixes pending |
-| 3 — Adapter shim and consumer migration | Not started |
-| 4 — Cleanup, documentation, deprecation | Not started |
+| 2 — New modern record class (C++17) | Complete: the `zdock::pdb::Record` class with typed payloads, column tables, and the shared fixed-format parser covers every record family; the corpus defects (563 text mismatches in 8 signatures) are fixed (c1103e9) and the wwPDB atom-tail salvage is decided corpus policy (32aa62b; see §4.2) |
+| 3 — Adapter shim and consumer migration | Complete: every caller moved to the modern class (818ab23) -- `zdock::PDB` stores `zdock::pdb::Record` payloads, reads via `zdock::pdb::readRecordLine` + `Record::parse` with a caller-owned context, and the tools are byte-identical (verified against captured outputs); the planned `fromLegacy`/`toLegacy` shims were skipped as dead code -- the move was atomic and no consumer needed a bridge; the comparison harness runs against the out-of-tree bb0032c dump only (4bee3ba) |
+| 4 — Cleanup, documentation, deprecation | Complete: the tests re-pinned to frozen canonical texts without the legacy parser (c045df4), and the legacy parser, union, fixed-width engines, classifier, stream reader, upstream header, and man page are retired with the global PDBRUN state (0639b5b); the pinned AUTHOR sanitizer finding left the tree with its code -- the sanitizer build is clean; the legacy output lives in the `legacy-final` tag and the frozen snapshot |
 
 ## Release and merge status
 
@@ -745,7 +745,36 @@ records, 78,188 files, 0 missing; its compare reproduces the live
 bb0032c run exactly (213,942,533 expected ZDATOM clamp differences,
 866,460 expected salvage gains, 0 unexpected, 11,472 coordinate
 unknowns) and detects the planted type, field, text, and PDBRUN-state
-errors identically.
+errors identically. The snapshot moves to `/zdockdata/legacy-snapshot`
+on CephFS and all future runs take that path. Within the clamp group
+the comparison is exact, not exempted: the class only fires when the
+first 80 rendered columns match byte-for-byte (the 81-82 tail is the
+clamp's dropped charge digits), and every parsed field -- charge
+included, the reads having been lossless -- is compared.
+
+Retirement (Phase 3/4): the caller move (818ab23) switched
+`zdock::PDB` to `zdock::pdb::Record` payloads, `readRecordLine`, and
+the caller-owned contexts, with every tool output byte-identical
+(centroids, createlig, complex, createmultimer, zdsplit, zdunsplit
+verified against captured baselines); the planned fromLegacy/toLegacy
+shims were skipped as dead code since the move was atomic. The harness
+rework (4bee3ba) deleted the in-process legacy pass and made the
+out-of-tree bb0032c dump the only legacy side, requiring --baseline;
+field parity now lives in the snapshot compare, and PDBRUN state
+divergences surface as record differences against the dump. The tests
+were re-pinned to frozen canonical texts harvested before removal
+(c045df4): the characterization and formatting suites retired with the
+class they pinned, test/record.cpp's byte-for-byte expectations became
+explicit frozen texts, and the randomized differential kept its
+modern-vs-strtod legs. The retirement itself (0639b5b) removed the
+union, the reader and writer, the fixed-width engines, the classifier,
+the stream reader, the upstream header and man page, and the global
+PDBRUN state -- 4,339 lines -- with the upstream notices preserved by
+the legacy-final tag and the snapshot. The AUTHOR misaligned-store
+finding, the sanitizer baseline's last entry, left the tree with its
+code: the full suite now runs ASan/UBSan-clean with zero findings, and
+the post-removal snapshot compare over the full corpus is unchanged
+(0 unexpected).
 
 Each commit touches only `include/Record.hpp`, new files under
 `src/pdb/` (or a new `src/record/`), and `test/record.cpp`; the legacy
