@@ -116,7 +116,6 @@ impl Record {
     /// USER PDBRUN parsing updates the context owned by the caller, never
     /// process-global state.
     pub fn parse(line: &str, context: &mut ParseContext) -> Option<Self> {
-        let _ = context; // USER PDBRUN state handling lands with the USER records
         let kind = classify_line(line);
         if kind == RecordType::Unknown {
             return Some(Self::unknown_from(line));
@@ -130,6 +129,44 @@ impl Record {
             | RecordType::Source
             | RecordType::Mdltyp => crate::record_text::parse_cont_text(line, kind),
             RecordType::Expdta => crate::record_text::parse_expdta(line),
+            RecordType::Atom | RecordType::Hetatm | RecordType::Sigatm => {
+                {
+                    // the standard 80-column layout
+                    let mut reader = crate::columns::ColumnReader::new(line.as_bytes());
+                    let mut record = Self::new(kind);
+                    if crate::record_text::parse_atom_columns(&mut reader, &mut record) {
+                        return Some(record);
+                    }
+                }
+                {
+                    // the ZDATOM fallback: a fresh record, so the failed
+                    // standard attempt leaves no partially written fields
+                    // behind
+                    let mut reader = crate::columns::ColumnReader::new(line.as_bytes());
+                    let mut record = Self::new(kind);
+                    if crate::record_text::parse_zdatom_columns(&mut reader, &mut record) {
+                        return Some(record);
+                    }
+                }
+                {
+                    // the salvage fallback: a standard head whose wwPDB
+                    // segID (73-76) and element (77-78) tail breaks the
+                    // pinned blank-column literal, yet fails the numeric
+                    // mark_sur tail -- classified as the standard record it
+                    // announces itself as, with the tail fields kept; a
+                    // genuine numeric ZDATOM line never reaches this path
+                    // because the ZDATOM parse above accepts it
+                    let mut reader = crate::columns::ColumnReader::new(line.as_bytes());
+                    let mut record = Self::new(kind);
+                    if crate::record_text::parse_atom_salvage_columns(&mut reader, &mut record) {
+                        return Some(record);
+                    }
+                }
+                if Self::looks_like_coordinate(line) {
+                    context.coordinate_rejections += 1;
+                }
+                None // the caller falls back to the junk record
+            }
             // Families whose layout tables land in later phases are not
             // parsed yet.
             _ => None,

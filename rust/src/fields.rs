@@ -346,6 +346,10 @@ pub(crate) fn render_char(c: u8, window: &mut [u8], left_justify: bool, fill: u8
 mod tests {
     use super::*;
 
+    type IntCase = (i64, usize, bool, u8, bool, &'static [u8]);
+    type RealCase = (f64, usize, usize, bool, u8, &'static [u8]);
+    type StrCase = (&'static [u8], usize, bool, u8, i8, &'static [u8]);
+
     /// Invariant: the Int grammar accepts only optional blanks, an optional
     /// sign, and digits; on rejection the parsed prefix value is still
     /// returned, exactly as the legacy `strtol` path stored it.
@@ -475,7 +479,7 @@ mod tests {
     /// sign placement, `%D` zero-as-blank, and `'*'` overflow exactly.
     #[test]
     fn render_int_matches_the_legacy_emitter() {
-        let cases: [(i64, usize, bool, u8, bool, &[u8]); 12] = [
+        let cases: [IntCase; 12] = [
             // (value, width, left_justify, fill, zero_as_blank, expected)
             (42, 5, false, b' ', false, b"   42"),
             (-42, 5, false, b' ', false, b"  -42"),
@@ -510,7 +514,7 @@ mod tests {
     /// correctly-rounded printf would render differently.
     #[test]
     fn render_real_matches_the_legacy_emitter() {
-        let cases: [(f64, usize, usize, bool, u8, &[u8]); 12] = [
+        let cases: [RealCase; 12] = [
             // (value, width, places, left_justify, fill, expected)
             (12.34, 8, 2, false, b' ', b"   12.34"),
             (-12.34, 8, 2, false, b' ', b"  -12.34"),
@@ -536,7 +540,7 @@ mod tests {
     /// overlong unbounded values to `'*'`, and justifies with the fill.
     #[test]
     fn render_string_matches_the_legacy_emitter() {
-        let cases: [(&[u8], usize, bool, u8, i8, &[u8]); 6] = [
+        let cases: [StrCase; 6] = [
             (b"ab", 5, false, b' ', -1, b"   ab"),
             (b"ab", 5, true, b' ', -1, b"ab   "),
             (b"ab", 5, false, b'0', -1, b"000ab"),

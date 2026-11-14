@@ -737,11 +737,13 @@ mod tests {
     use super::*;
     use crate::record_type::RecordType;
 
+    type PayloadCheck = dyn Fn(&RecordPayload) -> bool;
+
     /// Invariant: payload_for maps every record kind to exactly the payload
     /// the C++ payloadFor assigns, case for case.
     #[test]
     fn payload_for_matches_the_cxx_mapping() {
-        let expected: [(RecordType, &dyn Fn(&RecordPayload) -> bool); 82] = [
+        let expected: [(RecordType, &PayloadCheck); 82] = [
             (RecordType::End, &|p| {
                 matches!(p, RecordPayload::Monostate(_))
             }),

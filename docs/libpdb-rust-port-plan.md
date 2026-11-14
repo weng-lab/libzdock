@@ -61,6 +61,19 @@ work log for that effort.
   the 20 canonical simple-family lines, the typed field pins, the
   junk/mismatch fallbacks, fresh-payload rendering, and the bounded
   write_into sentinel checks. 33 tests green, fmt and clippy clean.
+- **R4 — ATOM family, ZDATOM, and salvage (complete)**: `record_text.rs`
+  ports the four atom layout tables (standard read, write with the segID
+  columns, salvage read, and the distinct 82-column ZDATOM), the shared
+  head binder, the three payload binders, and the two writers; `Record::
+  parse` runs the pinned fallback chain (standard → ZDATOM → salvage →
+  junk with `coordinate_rejections`). Golden tests port the standard atom
+  fixture, the ZDATOM fallback and junk cases, the four wwPDB-tail
+  salvage fixtures with round-trips, the coordinate-rejection census
+  (including the `*****` charge-overflow degradation), the five pinned
+  charge forms with `-.15` normalization, the fresh-atom render, the
+  82-column write-buffer pin, and the real `test/data/ZDATOM/
+  mark_sur.pdb` fixtures round-tripping through the shared test data. 41
+  tests green, fmt and clippy clean.
 
 ## Role of the C++ rewrite
 
