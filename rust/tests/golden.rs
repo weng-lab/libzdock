@@ -1211,3 +1211,44 @@ fn pdbrun_version_state_is_caller_owned() {
     let focus6 = Record::parse("USER  FOCUS     1.500", &mut fresh).expect("parses");
     assert_eq!(focus6.chars(), "USER  FOCUS      1.500");
 }
+
+/// Invariant: the shared record fixture corpus (`test/data/
+/// record_fixtures.pdb` — the same file the modern C++ suite and the
+/// legacy-vs-modern parity harness consume) round-trips line by line:
+/// every line parses, renders back to itself under the file's implied
+/// PDBRUN output version, and re-parses stably. The corpus carries its
+/// own PDBRUN switches as USER PDBRUN lines, exactly as production files
+/// do.
+#[test]
+fn shared_fixture_corpus_round_trips() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test/data/record_fixtures.pdb"
+    );
+    let data = std::fs::read_to_string(path).expect("corpus readable");
+    let mut context = ParseContext::default();
+    for line in data.lines() {
+        let parsed =
+            Record::parse(line, &mut context).unwrap_or_else(|| panic!("no record for {line:?}"));
+        let write_context = WriteContext {
+            pdbrun_version: context.pdbrun_version,
+        };
+        assert_eq!(
+            parsed.chars_with_context(&write_context),
+            line,
+            "canonical text for {line:?}"
+        );
+        // the rendered line re-parses and re-renders stably
+        let mut again = ParseContext {
+            pdbrun_version: context.pdbrun_version,
+            ..Default::default()
+        };
+        let reread = Record::parse(parsed.chars_with_context(&write_context).as_str(), &mut again)
+            .unwrap_or_else(|| panic!("no re-record for {line:?}"));
+        assert_eq!(
+            reread.chars_with_context(&write_context),
+            line,
+            "stable text for {line:?}"
+        );
+    }
+}

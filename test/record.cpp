@@ -1474,3 +1474,28 @@ TEST_CASE("Structural family fields parse into the pinned typed values",
   REQUIRE(caveat->as<zdock::pdb::CaveatRecord>().text == "SOME WARNING TEXT");
 }
 }
+
+TEST_CASE("Shared fixture corpus round-trips", "[record-parity]") {
+  // Invariant: the shared record fixture corpus (test/data/
+  // record_fixtures.pdb -- the same file the Rust port suite and the
+  // legacy-vs-modern parity harness consume) round-trips line by line:
+  // every line parses, renders back to itself under the file's implied
+  // PDBRUN output version, and re-parses stably. The corpus carries its
+  // own PDBRUN switches as USER PDBRUN lines, exactly as production
+  // files do.
+  std::ifstream in(test::getpath("record_fixtures.pdb"));
+  REQUIRE(in);
+  std::string line;
+  zdock::pdb::ParseContext context;
+  while (std::getline(in, line)) {
+    CAPTURE(line);
+    const auto parsed = zdock::pdb::Record::parse(line, context);
+    REQUIRE(parsed.has_value());
+    const zdock::pdb::WriteContext writeContext{context.pdbrunVersion};
+    REQUIRE(parsed->chars(writeContext) == line);
+    zdock::pdb::ParseContext again = context;
+    const auto reread = zdock::pdb::Record::parse(parsed->chars(writeContext), again);
+    REQUIRE(reread.has_value());
+    REQUIRE(reread->chars(writeContext) == line);
+  }
+}

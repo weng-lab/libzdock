@@ -113,6 +113,26 @@ work log for that effort.
   transcription (EYEPOS's prefix) was corrected against the modern C++
   renderer, which the fixtures then confirmed byte-for-byte. 51 tests
   green, fmt and clippy clean.
+- **R7 — shared three-way fixture corpus (complete)**: the golden
+  fixtures now also live as a line-based corpus at `test/data/
+  record_fixtures.pdb` (122 record lines), generated programmatically
+  from the suite tables so no fixture was hand-transcribed. The file is
+  a PDB file in the production sense: it carries its own PDBRUN switches
+  as `USER  PDBRUN  5`/`6` lines, so all three implementations consume
+  it identically — the Rust suite (`shared_fixture_corpus_round_trips`)
+  and the modern C++ suite (`Shared fixture corpus round-trips` in
+  `test/record.cpp`) walk it parse → render → re-parse under the
+  file-implied PDBRUN version, and the legacy-vs-modern parity harness
+  (`make compare-parsers --baseline`, over the bb0032c dump) accepts it
+  as an ordinary input tree, extending the frozen-legacy comparison to
+  every corpus line (ZDATOM lines surface as the expected clamp class,
+  salvage lines as the expected modern-gain class). Round-trip-only by
+  design: the non-round-trip (input, canonical) pairs, typed-field
+  pins, truncation/overlong/CRLF adversarial cases, and the quote-
+  degeneration cycle stay in each language's code-side suite, which the
+  corpus complements rather than replaces. 52 Rust tests green; the
+  full C++ suite (2011 assertions, 58 cases) and the Python integration
+  tests green.
 
 ## Role of the C++ rewrite
 
