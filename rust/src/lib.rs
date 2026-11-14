@@ -11,5 +11,24 @@
 //! See `docs/libpdbpp-rewrite-plan.md` (the C++ specification and work log)
 //! and `docs/libpdb-rust-port-plan.md` (this port's plan and work log).
 //!
-//! The crate is a scaffold at R0: the record API lands phase by phase, with
-//! the C++ test suite in `test/record.cpp` as the executable specification.
+//! The record API lands phase by phase, with the C++ test suite in
+//! `test/record.cpp` as the executable specification; R1 added the record
+//! and payload types.
+
+mod payload;
+mod record_type;
+
+pub use payload::{
+    AggrgtRecord, AgrdesRecord, AnisouRecord, AtomRecord, AuthorRecord, CaveatRecord, CmpontRecord,
+    CompndRecord, ConectBond, ConectRecord, Cryst1Record, ExpdtaRecord, FormulRecord, HeaderRecord,
+    HelixRecord, HetRecord, JrnlRecord, KeywdsRecord, MasterRecord, MdltypRecord, ModelRecord,
+    Monostate, MtrixRecord, NummdlRecord, ObslteRecord, OrigxRecord, RecordPayload, Residue,
+    RevdatRecord, ScaleRecord, SeqresRecord, SheetAtom, SheetRecord, SiteRecord, SourceRecord,
+    SplitRecord, SprsdeRecord, SsbondRecord, SymopRecord, TerRecord, TitleRecord, TrnsfmRecord,
+    TurnRecord, TvectRecord, UnknownRecord, UserAngleRecord, UserBgColorRecord, UserCNameRecord,
+    UserChainRecord, UserColorRecord, UserDistanceRecord, UserEyePosRecord, UserFileRecord,
+    UserFocusRecord, UserGfxBeginRecord, UserGfxFontRecord, UserGfxLabelRecord, UserGfxPointRecord,
+    UserMarknameRecord, UserObjectRecord, UserPdbrunRecord, UserRadiusRecord, UserRecord,
+    UserViewportRecord, UserWindowRecord, Zdatom, payload_for,
+};
+pub use record_type::{GfxType, RecordType};

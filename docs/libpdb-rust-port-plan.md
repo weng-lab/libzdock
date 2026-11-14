@@ -23,6 +23,16 @@ work log for that effort.
   `.gitignore` gains `/rust/target`; the pre-commit license-header hook is
   extended to `*.rs`; `AGENTS.md` records the new repository shape. Work
   proceeds on branch `libpdb-rust-port`.
+- **R1 — record and payload types (complete)**: `record_type.rs` ports
+  `RecordType` (82 kinds, with `ALL` for exhaustive iteration) and `GfxType`,
+  with `Display` reproducing the C++ `to_string` spellings and the hyphenated
+  `gfxName` wire forms; `payload.rs` ports every payload struct
+  (`Residue`/`Zdatom` included, snake_case fields, the C++ `type` fields
+  renamed `kind`), the `RecordPayload` enum replacing the `std::variant`, and
+  `payload_for` mirroring `payloadFor` case for case. Tests pin all 82
+  display spellings, the full type→payload mapping, and the C++ member
+  initializers (blank char codes, unset optionals). Four tests green;
+  fmt and clippy clean.
 
 ## Role of the C++ rewrite
 
