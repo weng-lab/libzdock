@@ -13,11 +13,16 @@
 //!
 //! The record API lands phase by phase, with the C++ test suite in
 //! `test/record.cpp` as the executable specification; R1 added the record
-//! and payload types.
+//! and payload types, R2 the column-table walk and the shared fixed-format
+//! field parser and emitters.
 
+mod columns;
+mod fields;
 mod payload;
 mod record_type;
 
+pub use columns::{ColumnKind, ColumnReader, ColumnSpec, ColumnWriter};
+pub use fields::{MAX_INT_DIGITS, MAX_REAL_DIGITS, parse_fixed_int, parse_fixed_real};
 pub use payload::{
     AggrgtRecord, AgrdesRecord, AnisouRecord, AtomRecord, AuthorRecord, CaveatRecord, CmpontRecord,
     CompndRecord, ConectBond, ConectRecord, Cryst1Record, ExpdtaRecord, FormulRecord, HeaderRecord,

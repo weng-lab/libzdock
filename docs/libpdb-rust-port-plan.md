@@ -33,6 +33,20 @@ work log for that effort.
   display spellings, the full type→payload mapping, and the C++ member
   initializers (blank char codes, unset optionals). Four tests green;
   fmt and clippy clean.
+- **R2 — column walk and field primitives (complete)**: `fields.rs` ports
+  the shared fixed-format grammar (`scan_fixed`, `parse_fixed_int` /
+  `parse_fixed_real` with prefix-value-on-rejection semantics, wrapping
+  uint64 accumulation, C-`isspace` trailing trims) and the four emitters
+  (`render_int` / `render_real` / `render_string` / `render_char`) with the
+  pinned `(value + 0.5)` truncation rounding, sign placement, `%D`
+  zero-as-blank, `*` overflow, and the left-justified Char quirk that
+  leaves the last cell to the record buffer's pre-fill. `columns.rs` ports
+  `ColumnKind` / `ColumnSpec` / `ColumnReader` / `ColumnWriter` with the
+  pinned defaults-at-end-of-line, nmatch counting, literal tolerance, and
+  table-overrun panics. 17 new tests cover the grammars' accept/reject
+  tables, digit caps, exactness (bit-for-bit vs literals), emitter
+  adversarial cases, reader defaults/mismatches, and a write→read
+  round-trip over one layout; 21 tests green, fmt and clippy clean.
 
 ## Role of the C++ rewrite
 
