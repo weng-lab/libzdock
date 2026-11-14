@@ -1,0 +1,18 @@
+# Copyright (c) 2019-2026 Arjan van der Velde, Weng Lab
+# SPDX-License-Identifier: BSD-2-Clause
+
+[package]
+name = "libpdb"
+version = "0.1.0"
+edition = "2024"
+description = "Typed PDB record parsing and formatting (Rust port of zdock::pdb::Record)"
+readme = "README.md"
+license = "BSD-2-Clause"
+authors = ["Arjan van der Velde <vandervelde.ag@gmail.com>"]
+repository = "https://github.com/weng-lab/libzdock"
+publish = false
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

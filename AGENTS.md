@@ -41,6 +41,7 @@ Staging, committing, tagging, or pushing MUST use `$git-commit-hygiene`.
 - `src/` contains native library and command-line implementation.
 - `test/` contains native tests and shared docking fixtures.
 - `python/` is an independent uv-managed Python project with an installed-package test layout.
+- `rust/` is an independent Cargo-managed Rust crate porting the PDB record layer (see `docs/libpdb-rust-port-plan.md`).
 - `.codex/skills/` contains the durable engineering rules for this repository.
 
 Agents MUST preserve unrelated user changes and the fixed-format data under `test/data/`.

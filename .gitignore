@@ -61,4 +61,7 @@
 
 # python bytecode caches
 __pycache__/
+
+# rust build output
+/rust/target
 *.py[cod]

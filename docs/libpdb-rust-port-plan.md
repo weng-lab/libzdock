@@ -1,0 +1,143 @@
+<!--
+Copyright (c) 2019-2026 Arjan van der Velde, Weng Lab
+SPDX-License-Identifier: BSD-2-Clause
+-->
+
+# libpdb Rust Port Plan
+
+Target: port the modernized PDB record layer — the C++17 `zdock::pdb::Record`
+class in `include/Record.hpp` and `src/record/` — to Rust, in a new
+repository-root folder `rust/`, without changing the C++ tree or its
+observable behavior.
+
+Status: **scaffold (R0 complete)**; this document is the living plan and
+work log for that effort.
+
+## Progress log
+
+- **R0 — scaffold (complete)**: the `libpdb` crate exists at `rust/` —
+  edition 2024, toolchain pinned to 1.91.1 in `rust/rust-toolchain.toml`,
+  `unsafe_code = "forbid"`, no dependencies, `publish = false`. `cargo fmt
+  --check`, `cargo clippy -- -D warnings`, and `cargo test` are green on the
+  empty library. `rust/LICENSE` mirrors the repository license; the root
+  `.gitignore` gains `/rust/target`; the pre-commit license-header hook is
+  extended to `*.rs`; `AGENTS.md` records the new repository shape. Work
+  proceeds on branch `libpdb-rust-port`.
+
+## Role of the C++ rewrite
+
+The C++ modernization (see `libpdbpp-rewrite-plan.md`) is complete and is the
+**specification** for this port:
+
+- `include/Record.hpp` defines the API surface: `RecordType`, `GfxType`,
+  the payload structs, `ParseContext`/`WriteContext`, and the `Record` class.
+- `src/record/Columns.*` own the per-family column layout tables; `Record.cpp`
+  owns parsing and classification; `RecordText.cpp` owns formatting.
+- `test/record.cpp` is the executable specification: frozen canonical record
+  texts, parse field assertions, truncation/overflow pins, ZDATOM cases, and
+  the wwPDB atom-tail salvage policy.
+
+The Rust port reproduces the **modern** semantics (including the salvage
+step, caller-owned PDBRUN state, and the deliberate deviations from legacy
+quirks recorded in §4.3 of the rewrite plan) — not the retired legacy
+behavior.
+
+## Scope
+
+- 1992 Brookhaven format + PDBRUN 5/6 USER records + zlab ZDATOM (same scope
+  as the C++ class). New wwPDB v3.3+ records are a follow-up.
+- A standalone Cargo crate. No FFI, no build-system coupling: `GNUmakefile`
+  MUST remain the only native build system and MUST NOT gain Rust targets
+  (mirrors how `python/` is an independent uv-managed project).
+- Out of scope: the `zdock::PDB` wrapper, Eigen matrix, ZDOCK/M-ZDOCK layers,
+  and the CLI tools. Those MAY become follow-up ports once the record layer
+  is proven.
+
+## Crate shape
+
+| Item         | Choice                                                        |
+| ------------ | ------------------------------------------------------------- |
+| Folder       | `rust/` (repository root, sibling of `python/`)               |
+| Crate        | `libpdb`, library-only, `version = "0.1.0"`                   |
+| Edition      | 2024, toolchain pinned in `rust/rust-toolchain.toml`          |
+| License      | BSD-2-Clause; every file carries the `copyright.txt` header as a `//` comment |
+| Dependencies | none for the library; dev-dependencies only for tests (kept minimal) |
+
+Module layout (mirrors the C++ files one-to-one so reviews can diff concepts):
+
+| Module                | Ports                                                   |
+| --------------------- | ------------------------------------------------------- |
+| `record_type.rs`      | `RecordType`, `GfxType`, `to_string`                     |
+| `payload.rs`          | `Residue`, `Zdatom`, and every payload struct            |
+| `columns.rs`          | `ColumnSpec` tables and the bounded column walk          |
+| `fields.rs`           | shared fixed-format field parser and emitter             |
+| `record.rs`           | `Record`, `parse`, `chars`, `unknown_from`, `looks_like_coordinate`, `ParseContext`/`WriteContext` |
+| `reader.rs`           | the pinned line-read semantics over `std::io::BufRead`   |
+
+## Pinned semantics the port must reproduce
+
+These are the load-bearing behaviors, each already pinned by a C++ test that
+the Rust suite ports:
+
+1. **Field parsing** (rewrite plan §4.1): strict form
+   `[space*] [sign] digits [ '.' digits ]`; blanks parse as 0; `-.15` →
+   `-0.15`; negative zero preserved; no exponents, `inf`/`nan`, hex, tabs, or
+   inner blanks; digit accumulation against exact powers of ten — no
+   general-purpose float parsing anywhere.
+2. **Read defaults and mismatch**: end-of-line yields defaults (0 / 0.0 /
+   empty / blank chars), a hard conversion mismatch fails the family attempt;
+   truncated records parse with defaults and never fall back.
+3. **Classification chain**: standard layout → ZDATOM (numeric-tail) →
+   wwPDB-tail salvage → `unknownFrom` junk; `ParseContext::coordinate_rejections`
+   counts coordinate-looking lines that parse as nothing.
+4. **UNKNOWN junk**: the line right-aligned in 72 columns with `*` overflow.
+5. **Formatting**: per-column justification/fill, `*` overflow, trailing
+   blank trim, 80-column records, ZDATOM 82 columns; `MODEL` reads at 7–14
+   and writes `%5d` at 11–15; `%D` renders zero as blanks; the pinned
+   write-geometry splits (FTNOTE/REMARK vs AGRDES family, dual read/write
+   tables for MODEL/REVDAT/OBSLTE/SPRSDE/SPLIT).
+6. **USER records**: v5/v6 layout differences, v5 token/scanset parsers and
+   precision-not-width `%-Ns` writes, count-zero suppressions, `USER → `
+   fallbacks, PDBRUN version carried in the caller-owned context only.
+7. **Line reading**: read up to 323 characters (the 4×81 getline buffer);
+   a longer line fails the read and stops the loop; exactly one trailing CR
+   is stripped.
+
+## Phases
+
+Each phase is a small, reviewable commit with `cargo fmt --check`,
+`cargo clippy -- -D warnings`, and `cargo test` green.
+
+| Phase | Deliverable | Gate |
+| ----- | ----------- | ---- |
+| R0 | Scaffold: crate, toolchain pin, license headers, README, CI/pre-commit decisions | `cargo test` on an empty lib green; no GNUmakefile changes |
+| R1 | `RecordType` + `GfxType` + payload structs, `payload_for` | round-trip construction tests |
+| R2 | `columns.rs` + `fields.rs`: column walk, fixed-format parse/emit primitives | unit tests on synthetic lines, truncation/overflow adversarial cases |
+| R3 | `Record::parse`/`chars` for the simple families (UNKNOWN, END/ENDMDL, continuation + text) | golden texts ported from `test/record.cpp` |
+| R4 | ATOM family: standard layout, ZDATOM 82-column table, fallback chain, salvage | ZDATOM charge cases incl. `-.15` and `*****` overflow |
+| R5 | Residue-heavy families | golden parity per family |
+| R6 | USER records v6 then v5, PDBRUN context handling | version-state and suppression tests |
+| R7 | Full golden suite port; frozen canonical texts byte-identical | every `test/record.cpp` case has a Rust counterpart |
+
+Exit criteria: the full ported golden suite is green; `cargo clippy` clean;
+no C++ file modified.
+
+## Risks
+
+| Risk | Mitigation |
+| ---- | ---------- |
+| Float rendering differs from the C++ writer's `printf`/`%f`-family output | Both glibc and Rust core formatting are correctly rounded; still, R2 pins every emitter width/precision with adversarial values against the frozen C++ texts, and the charge/ZDATOM cases double as float-format canaries |
+| Drift between the C++ class and the Rust port | The C++ suite stays the reference; R7 ports it wholesale, and any future C++ behavior change MUST update the Rust golden texts in the same review |
+| Pre-commit hooks and CI do not know `rust/` | R0 records the decision: hooks treat `rust/` as project-owned files; CI gains an opt-in Rust job or documents why not |
+| Scope creep into wrappers/tools | The scope table above; follow-ups get their own plan sections |
+
+## Decisions (taken at R0)
+
+- **Crate name**: `libpdb`, as planned.
+- **Release flow**: development-only until the first consumer exists —
+  `publish = false`, and the crate is not wired into the GNU make build, CI,
+  or any release flow. A CI Rust job MAY be added together with that first
+  consumer.
+- **Differential check against the frozen legacy snapshot**: deferred — the
+  ported golden suite alone gates R7; the snapshot comparison MAY be
+  revisited when the crate gains its first consumer.
