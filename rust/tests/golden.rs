@@ -176,8 +176,9 @@ fn fresh_simple_records_format_from_typed_payloads() {
         Record::new(RecordType::Atom).chars(),
         "ATOM      0              0       0.000   0.000   0.000  0.00  0.00"
     );
-    // families whose write tables land in later phases format as empty
-    assert_eq!(Record::new(RecordType::Helix).chars(), "");
+    // families whose write tables land in later phases format as empty;
+    // the USER records' sequential renderer lands with the USER phase
+    assert_eq!(Record::new(RecordType::User).chars(), "");
 
     let mut a = Record::new(RecordType::Author);
     if let RecordPayload::Author(payload) = a.payload_mut() {
@@ -538,4 +539,403 @@ fn real_mark_sur_fixtures_round_trip() {
         );
         assert_eq!(reread.chars(), parsed.chars());
     }
+}
+
+/// The C++ tests use `record.as<T>()`; this macro keeps the golden tables
+/// readable.
+macro_rules! payload_of {
+    ($record:expr, $variant:ident) => {
+        match $record.payload() {
+            RecordPayload::$variant(p) => p,
+            _ => panic!(concat!("expected the ", stringify!($variant), " payload")),
+        }
+    };
+}
+
+/// Invariant: every structural, residue-heavy, and single-value record
+/// line (the characterization fixtures plus continued and zero-valued
+/// forms) parses and renders its pinned canonical text — the exact bytes
+/// the retired legacy writer produced, including the %D zero-as-blank
+/// continuations and the MODEL read/write column asymmetry, frozen here
+/// as explicit expectations; each rendered line re-parses and re-renders
+/// stably (ported from test/record.cpp).
+#[test]
+fn structural_families_parse_and_format_canonically() {
+    let lines: [(&str, &str); 62] = [
+        (
+            "HELIX    1  H1 ALA A   10  LEU A   15  1                                     6",
+            "HELIX    1  H1 ALA A   10  LEU A   15  1",
+        ),
+        (
+            "HELIX    0  H1 ALA A   10  LEU A   15  0                                     0",
+            "HELIX       H1 ALA A   10  LEU A   15",
+        ),
+        (
+            "SHEET    1  S1 5 ALA A  10  LEU A  15  0  N  ALA A  10   O  LEU A  15",
+            "SHEET    1  S1 5 ALA A  10  LEU A  15  0  N  ALA A  10   O  LEU A  15",
+        ),
+        (
+            "SHEET    0  S1 0 ALA A   0  LEU A   0  0  N  ALA A   0   O  LEU A   0",
+            "SHEET       S1 0 ALA A   0  LEU A   0  0  N  ALA A       O  LEU A",
+        ),
+        (
+            "SITE     1 CAT  2 GLY A  10  ALA A  15  VAL A  20  LEU A  25",
+            "SITE     1 CAT  2 GLY A  10  ALA A  15  VAL A  20  LEU A  25",
+        ),
+        ("SITE     0 CAT  0", "SITE     0 CAT  0"),
+        (
+            "SSBOND   1 CYS A   10    CYS A   25    1555   1555  2.05",
+            "SSBOND   1 CYS A   10    CYS A   25                                       0.00",
+        ),
+        (
+            "SSBOND   0 CYS A   10    CYS A   25       0     0  0.00",
+            "SSBOND     CYS A   10    CYS A   25                                       0.00",
+        ),
+        ("TER       1      ALA A  10", "TER       1      ALA A  10"),
+        ("TER       0      ALA A   0", "TER       0      ALA A   0"),
+        (
+            "TURN     1  T1 ALA A  10  LEU A  15     TURN",
+            "TURN     1  T1 ALA A  10  LEU A  15     TURN",
+        ),
+        (
+            "TURN     0  T1 ALA A  10  LEU A  15     ",
+            "TURN        T1 ALA A  10  LEU A  15",
+        ),
+        (
+            "CMPONT   1  ALAA    1   ALAA    2",
+            "CMPONT   1  ALAA    1   ALAA    2",
+        ),
+        (
+            "CONECT    1    2    3    4    5    6    7    8",
+            "CONECT    1    2    3    4    5    6    7    8",
+        ),
+        (
+            "CONECT    0    0    0    0    0    0    0    0    0    0    0",
+            "CONECT    0",
+        ),
+        (
+            "CRYST1   78.900   78.900   85.700  90.00  90.00  90.00 P 21 21 21    8",
+            "CRYST1   78.900   78.900   85.700  90.00  90.00  90.00 P 21 21 21    8",
+        ),
+        (
+            "MTRIX1   1  1.000000  0.000000  0.000000        0.00000",
+            "MTRIX1   1  1.000000  0.000000  0.000000        0.00000",
+        ),
+        (
+            "MTRIX1   0  0.000000  0.000000  0.000000        0.00000        0",
+            "MTRIX1   0  0.000000  0.000000  0.000000        0.00000",
+        ),
+        (
+            "ORIGX1      1.000000  0.000000  0.000000        0.00000",
+            "ORIGX1      1.000000  0.000000  0.000000        0.00000",
+        ),
+        (
+            "SCALE1      0.017400  0.000000  0.000000        0.00000",
+            "SCALE1      0.017400  0.000000  0.000000        0.00000",
+        ),
+        (
+            "SYMOP1   1  1.000000  0.000000  0.000000        0.00000",
+            "SYMOP1   1  1.000000  0.000000  0.000000        0.00000",
+        ),
+        (
+            "REVDAT   1   29-MAR-95 1LYZ    1       REVDAT",
+            "REVDAT   1   29-MAR-95 1LYZ    1       REVDAT",
+        ),
+        (
+            "REVDAT   0   00-XXX-00 0XXX    0       ",
+            "REVDAT       00-XXX-00 0XXX    0",
+        ),
+        ("SEQRES   1 A    2  GLY  ALA", "SEQRES   1 A    2  GLY  ALA"),
+        ("SEQRES   0 A    0  ", "SEQRES   0 A    0"),
+        ("SPLIT    1 1ABZ 2CDZ", "SPLIT    1 1ABZ 2CDZ"),
+        ("SPLIT    0 ", "SPLIT"),
+        (
+            "OBSLTE   1 24-JAN-95 1LYZ      2LYZ",
+            "OBSLTE   1 24-JAN-95 1LYZ      2LYZ",
+        ),
+        (
+            "OBSLTE   0 00-XXX-00 0XXX     ",
+            "OBSLTE     00-XXX-00 0XXX",
+        ),
+        (
+            "SPRSDE   1 24-JAN-95 1LYZ      2LYZ",
+            "SPRSDE   1 24-JAN-95 1LYZ      2LYZ",
+        ),
+        (
+            "MASTER        2    0    1    1    1    1    1    0  126    1   10    1",
+            "MASTER        2    0    1    1    1    1    1    0  126    1   10    1",
+        ),
+        (
+            "MASTER        0    0    0    0    0    0    0    0    0    0    0    0",
+            "MASTER        0    0    0    0    0    0    0    0    0    0    0    0",
+        ),
+        (
+            "AGGRGT   1   2   3   4   0   0   0   0   0   0   0   0   0   0   0   0",
+            "AGGRGT   1   2   3   4   0   0   0   0   0   0   0   0   0   0   0   0",
+        ),
+        (
+            "AGGRGT   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0",
+            "AGGRGT   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0",
+        ),
+        ("TRNSFM   1   1   1", "TRNSFM   1   1   1"),
+        ("TRNSFM   0   0   0", "TRNSFM   0   0   0"),
+        (
+            "TVECT    1   0.10000   0.20000   0.30000VECTOR",
+            "TVECT    1   0.10000   0.20000   0.30000VECTOR",
+        ),
+        (
+            "TVECT    0   0.00000   0.00000   0.00000",
+            "TVECT        0.00000   0.00000   0.00000",
+        ),
+        (
+            "HET    NAG  A   1      14     N-ACETYL-D-GLUCOSAMINE",
+            "HET    NAG  A   1      14     N-ACETYL-D-GLUCOSAMINE",
+        ),
+        ("HET    NAG  A   1      14", "HET    NAG  A   1      14"),
+        ("FORMUL   2  HOH  1*(H2 O)", "FORMUL   2  HOH  1*(H2 O)"),
+        ("FORMUL   0    0  0 ", "FORMUL        0"),
+        (
+            "HEADER    TRANSFERASE24-JAN-95   1LYZ",
+            "HEADER    TRANSFERASE24-JAN-95   1LYZ",
+        ),
+        ("HEADER                        ", "HEADER"),
+        (
+            "CAVEAT   1 1LYZ    SOME WARNING TEXT",
+            "CAVEAT   1 1LYZ    SOME WARNING TEXT",
+        ),
+        ("CAVEAT   0 0XXX    ", "CAVEAT     0XXX"),
+        ("JRNL        TO BE PUBLISHED", "JRNL        TO BE PUBLISHED"),
+        ("JRNL        ", "JRNL"),
+        ("MODEL        1", "MODEL        1"),
+        ("MODEL    ", "MODEL        0"),
+        ("NUMMDL    2", "NUMMDL    2"),
+        ("NUMMDL    ", "NUMMDL    0"),
+        ("EXPDTA   1X-RAY DIFFRACTION", "EXPDTA   1X-RAY DIFFRACTION"),
+        ("EXPDTA   0", "EXPDTA"),
+        (
+            "AGRDES   1                                             AN AGGREGATE DESCRIPTION",
+            "AGRDES   1                                             AN AGGREGATE DESCRIPTION",
+        ),
+        ("AGRDES   0 ", "AGRDES   0"),
+        (
+            "SYMDES   1                                               A SYMMETRY DESCRIPTION",
+            "SYMDES   1                                               A SYMMETRY DESCRIPTION",
+        ),
+        (
+            "MTXDES   1                                                 A MATRIX DESCRIPTION",
+            "MTXDES   1                                                 A MATRIX DESCRIPTION",
+        ),
+        (
+            "CMPDES   1                                                A COMPONENT DESCRIPTION",
+            "CMPDES   1                                                A COMPONENT DESCRIPTI",
+        ),
+        ("FTNOTE   1 A FOOTNOTE", "FTNOTE   1 A FOOTNOTE"),
+        (
+            "REMARK   1 RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+            "REMARK   1 RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+        ),
+        ("REMARK   0 ", "REMARK"),
+    ];
+    for (input, expected) in lines {
+        let mut context = ParseContext::default();
+        let parsed = Record::parse(input, &mut context);
+        let parsed = parsed.unwrap_or_else(|| panic!("no record for {input:?}"));
+        assert_eq!(parsed.chars(), expected, "canonical text for {input:?}");
+        // the rendered line re-parses and re-renders stably
+        let mut again = ParseContext::default();
+        let reread = Record::parse(parsed.chars().as_str(), &mut again)
+            .unwrap_or_else(|| panic!("no re-record for {input:?}"));
+        assert_eq!(reread.chars(), parsed.chars(), "stable text for {input:?}");
+    }
+}
+
+/// Invariant: HEADER reads a 9-column date but writes an 11-column left-
+/// justified date plus a literal space, so a classification that overflows
+/// its 40 columns and spills characters into the date field renders back
+/// at the spill position — the rendered line is the input line again,
+/// byte-for-byte (ported from test/record.cpp).
+#[test]
+fn header_writes_its_date_left_justified_like_the_legacy_writer() {
+    let input = "HEADER    TEN ELEVEN TWELVE THIRTEEN FOURTEEN FIFTEE";
+    assert_eq!(input.len(), 52);
+    let mut context = ParseContext::default();
+    let parsed = Record::parse(input, &mut context).expect("parses");
+    let h = payload_of!(parsed, Header);
+    assert_eq!(h.classification, "TEN ELEVEN TWELVE THIRTEEN FOURTEEN FIFT");
+    assert_eq!(h.timestamp, "EE");
+    assert_eq!(h.id, "");
+    assert_eq!(parsed.chars(), input);
+    // the rendered line re-parses to the same fields
+    let mut again = ParseContext::default();
+    let reread = Record::parse(parsed.chars().as_str(), &mut again).expect("round-trips");
+    assert_eq!(payload_of!(reread, Header).classification, h.classification);
+    assert_eq!(payload_of!(reread, Header).timestamp, h.timestamp);
+    assert_eq!(reread.chars(), parsed.chars());
+}
+
+/// Invariant: the two families write the same u-column layout with
+/// different zero emitters — legacy ANISOU uses plain %7d (a parsed zero
+/// is a right-justified 0, so the line keeps its full width) and legacy
+/// SIGUIJ uses %7D (a parsed zero is a blank field, so trailing zeros
+/// trim away) — and each form round-trips stably (ported from
+/// test/record.cpp).
+#[test]
+fn anisou_and_siguij_render_parsed_zeros_differently() {
+    let head = "    1" // %5d serial
+        .to_string()
+        + " " // literal space
+        + " N  " // %-4s atom name
+        + " " // %c altLoc
+        + "GLY " // %-4s residue name
+        + "A" // %c chain id
+        + "  12" // %4d sequence
+        + "  " // %c insert code + literal space
+        + "   1234"; // %7d u[0]
+    let zero_plain = "      0"; // %7d of 0
+    let zero_blank = "       "; // %7D of 0
+    let all_zero_anisou = "ANISOU".to_string()
+        + &head
+        + zero_plain
+        + zero_plain
+        + zero_plain
+        + zero_plain
+        + zero_plain;
+    let all_zero_siguij = "SIGUIJ".to_string()
+        + &head
+        + zero_blank
+        + zero_blank
+        + zero_blank
+        + zero_blank
+        + zero_blank;
+    let mixed_anisou =
+        "ANISOU".to_string() + &head + zero_plain + "   -567" + "      8" + zero_plain + "   9012";
+    let mixed_siguij =
+        "SIGUIJ".to_string() + &head + zero_blank + "   -567" + "      8" + zero_blank + "   9012";
+    // (line, render, u payload)
+    let anisou_fixtures: [(&str, &str, [i32; 6]); 2] = [
+        (
+            all_zero_anisou.as_str(),
+            all_zero_anisou.as_str(),
+            [1234, 0, 0, 0, 0, 0],
+        ),
+        (
+            mixed_anisou.as_str(),
+            mixed_anisou.as_str(),
+            [1234, 0, -567, 8, 0, 9012],
+        ),
+    ];
+    let siguij_fixtures: [(&str, &str, [i32; 6]); 2] = [
+        // the all-blank u tail parses as zeros and trims away on render
+        (
+            all_zero_siguij.as_str(),
+            &format!("SIGUIJ{head}"),
+            [1234, 0, 0, 0, 0, 0],
+        ),
+        (
+            mixed_siguij.as_str(),
+            mixed_siguij.as_str(),
+            [1234, 0, -567, 8, 0, 9012],
+        ),
+    ];
+    for (fixtures, zero_plain_kind) in [(&anisou_fixtures, true), (&siguij_fixtures, false)] {
+        for (line, render, u) in fixtures.iter() {
+            let _ = zero_plain_kind;
+            let mut context = ParseContext::default();
+            let parsed = Record::parse(line, &mut context).expect("parses");
+            // the render matches the hand-derived canonical form, which is
+            // the exact text the retired legacy writer produced
+            assert_eq!(parsed.chars(), *render, "canonical text for {line:?}");
+            let a = payload_of!(parsed, Anisou);
+            assert_eq!(a.u, *u);
+            // the rendered line re-parses to the same payload
+            let mut again = ParseContext::default();
+            let reread = Record::parse(parsed.chars().as_str(), &mut again).expect("round-trips");
+            assert_eq!(payload_of!(reread, Anisou).u, a.u);
+            assert_eq!(reread.chars(), parsed.chars());
+        }
+    }
+}
+
+/// Invariant: representative members land in their typed payload fields
+/// at their wwPDB columns, matching the golden struct assertions (ported
+/// from test/record.cpp).
+#[test]
+fn structural_family_fields_parse_into_the_pinned_typed_values() {
+    let mut context = ParseContext::default();
+    let spaces23 = " ".repeat(23);
+
+    let helix = Record::parse(
+        "HELIX    1  H1 ALA A   10  LEU A   15  1                       \
+         \u{0020}          6",
+        &mut context,
+    )
+    .expect("parses");
+    let h = payload_of!(helix, Helix);
+    assert_eq!(h.serial_num, 1);
+    assert_eq!(h.id, " H1");
+    assert_eq!(h.residues[0].name, "ALA");
+    assert_eq!(h.residues[0].seq_num, 10);
+    assert_eq!(h.residues[1].name, "LEU");
+    assert_eq!(h.kind, 1);
+    assert_eq!(h.length, 6);
+
+    let conect = Record::parse(
+        "CONECT    1    2    3    4    5    6    7    8",
+        &mut context,
+    )
+    .expect("parses");
+    let c = payload_of!(conect, Conect);
+    assert_eq!(c.serial_num, 1);
+    assert_eq!(c.covalent[0], 2);
+    assert_eq!(c.covalent[3], 5);
+    assert_eq!(c.bonds[0].hydrogen[0], 6);
+    assert_eq!(c.bonds[0].hydrogen[1], 7);
+    assert_eq!(c.bonds[0].salt, 8);
+    // the line ends after bonds[0].salt; bonds[1] parses with defaults
+    assert_eq!(c.bonds[1].hydrogen[0], 0);
+    assert_eq!(c.bonds[1].salt, 0);
+
+    let cmpont = Record::parse("CMPONT   1  ALAA    1   ALAA    2", &mut context).expect("parses");
+    let c = payload_of!(cmpont, Cmpont);
+    assert_eq!(c.seq_num, 1);
+    assert_eq!(c.residues[0].name, " ALA");
+    assert_eq!(c.residues[0].chain_id, 'A');
+    assert_eq!(c.residues[0].seq_num, 1);
+    assert_eq!(c.residues[1].name, " ALA");
+    assert_eq!(c.residues[1].seq_num, 2);
+
+    let ssbond = Record::parse(
+        &format!("SSBOND   1 CYS A   10    CYS A   25 {spaces23}  1555   1555  2.05"),
+        &mut context,
+    )
+    .expect("parses");
+    let s = payload_of!(ssbond, Ssbond);
+    assert_eq!(s.seq_num, 1);
+    assert_eq!(s.residues[0].name, "CYS");
+    assert_eq!(s.residues[0].seq_num, 10);
+    assert_eq!(s.residues[1].name, "CYS");
+    assert_eq!(s.residues[1].seq_num, 25);
+    assert_eq!(s.sym1, 1555);
+    assert_eq!(s.sym2, 1555);
+    assert_eq!(s.length, 2.05);
+
+    let cryst1 = Record::parse(
+        "CRYST1   78.900   78.900   85.700  90.00  90.00  90.00 P 21 21 21    8",
+        &mut context,
+    )
+    .expect("parses");
+    let c = payload_of!(cryst1, Cryst1);
+    assert_eq!(c.a, 78.9);
+    assert_eq!(c.gamma, 90.0);
+    assert_eq!(c.space_grp, "P 21 21 21");
+    assert_eq!(c.z, 8);
+
+    let model = Record::parse("MODEL        1", &mut context).expect("parses");
+    assert_eq!(payload_of!(model, Model).num, 1);
+
+    let caveat =
+        Record::parse("CAVEAT   1 1LYZ    SOME WARNING TEXT", &mut context).expect("parses");
+    let c = payload_of!(caveat, Caveat);
+    assert_eq!(c.id, "1LYZ");
+    assert_eq!(c.text, "SOME WARNING TEXT");
 }

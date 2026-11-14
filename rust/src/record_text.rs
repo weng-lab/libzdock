@@ -16,6 +16,23 @@ use crate::payload::{
 use crate::record::Record;
 use crate::record_type::RecordType;
 
+macro_rules! payload_mut {
+    ($record:expr, $variant:ident) => {
+        match $record.payload_mut() {
+            RecordPayload::$variant(p) => p,
+            _ => unreachable!(concat!(stringify!($variant), " record without its payload")),
+        }
+    };
+}
+macro_rules! payload_ref {
+    ($record:expr, $variant:ident) => {
+        match $record.payload() {
+            RecordPayload::$variant(p) => p,
+            _ => unreachable!(concat!(stringify!($variant), " record without its payload")),
+        }
+    };
+}
+
 // Layout tables for the simple families.
 const fn int_col(offset: u16, width: u8, zero_as_blank: bool) -> ColumnSpec {
     ColumnSpec {
@@ -563,6 +580,105 @@ pub(crate) fn write_into(
                 writer.write_string(technique, &EXPDTA_COLS[2]);
             }
         }
+        RecordType::Helix => {
+            write_helix(payload_ref!(record, Helix), &mut writer);
+        }
+        RecordType::Sheet => {
+            write_sheet(payload_ref!(record, Sheet), &mut writer);
+        }
+        RecordType::Site => {
+            write_site(payload_ref!(record, Site), &mut writer);
+        }
+        RecordType::Ssbond => {
+            write_ssbond(payload_ref!(record, Ssbond), &mut writer);
+        }
+        RecordType::Ter => {
+            write_ter(payload_ref!(record, Ter), &mut writer);
+        }
+        RecordType::Turn => {
+            write_turn(payload_ref!(record, Turn), &mut writer);
+        }
+        RecordType::Cmpont => {
+            write_cmpont(payload_ref!(record, Cmpont), &mut writer);
+        }
+        RecordType::Conect => {
+            write_conect(payload_ref!(record, Conect), &mut writer);
+        }
+        RecordType::Cryst1 => {
+            write_cryst1(payload_ref!(record, Cryst1), &mut writer);
+        }
+        RecordType::Mtrix => {
+            write_mtrix(payload_ref!(record, Mtrix), &mut writer);
+        }
+        RecordType::Origx | RecordType::Scale => {
+            write_origx_scale(record, &mut writer, record.kind() == RecordType::Scale);
+        }
+        RecordType::Symop => {
+            write_symop(payload_ref!(record, Symop), &mut writer);
+        }
+        RecordType::Revdat => {
+            write_revdat(payload_ref!(record, Revdat), &mut writer);
+        }
+        RecordType::Seqres => {
+            write_seqres(payload_ref!(record, Seqres), &mut writer);
+        }
+        RecordType::Split => {
+            write_split(payload_ref!(record, Split), &mut writer);
+        }
+        RecordType::Obslte | RecordType::Sprsde => {
+            write_obslte_sprsde(record, &mut writer, record.kind() == RecordType::Sprsde);
+        }
+        RecordType::Master => {
+            write_master(payload_ref!(record, Master), &mut writer);
+        }
+        RecordType::Aggrgt => {
+            write_aggrgt(payload_ref!(record, Aggrgt), &mut writer);
+        }
+        RecordType::Trnsfm => {
+            write_trnsfm(payload_ref!(record, Trnsfm), &mut writer);
+        }
+        RecordType::Tvect => {
+            write_tvect(payload_ref!(record, Tvect), &mut writer);
+        }
+        RecordType::Het => {
+            write_het(payload_ref!(record, Het), &mut writer);
+        }
+        RecordType::Formul => {
+            write_formul(payload_ref!(record, Formul), &mut writer);
+        }
+        RecordType::Header => {
+            write_header(payload_ref!(record, Header), &mut writer);
+        }
+        RecordType::Caveat => {
+            write_caveat(payload_ref!(record, Caveat), &mut writer);
+        }
+        RecordType::Jrnl => {
+            write_jrnl(payload_ref!(record, Jrnl), &mut writer);
+        }
+        RecordType::Model => {
+            write_model(payload_ref!(record, Model), &mut writer);
+        }
+        RecordType::Anisou | RecordType::Siguij => {
+            // the u columns write differently: legacy ANISOU renders %7d (a
+            // parsed zero is a right-justified 0) while legacy SIGUIJ
+            // renders %7D (a parsed zero is a blank field)
+            write_anisou(
+                payload_ref!(record, Anisou),
+                &mut writer,
+                record.kind() == RecordType::Siguij,
+            );
+        }
+        RecordType::Nummdl => {
+            write_nummdl(payload_ref!(record, Nummdl), &mut writer);
+        }
+        RecordType::Ftnote
+        | RecordType::Remark
+        | RecordType::Symdes
+        | RecordType::Mtxdes
+        | RecordType::Cmpdes
+        | RecordType::Agrdes => {
+            write_agrdes(payload_ref!(record, Agrdes), &mut writer, record.kind());
+        }
         // Families whose write tables land in later phases format as
         // empty; so do the USER records until their sequential renderer
         // lands.
@@ -577,4 +693,1912 @@ pub(crate) fn write_into(
     }
     out[trimmed] = 0;
     trimmed
+}
+
+// ---------------------------------------------------------------------------
+// Residue-heavy and structural families (R5). Read and write columns
+// coincide except where noted (REVDAT, SPLIT, OBSLTE/SPRSDE, HEADER,
+// MODEL, NUMMDL have dual tables).
+// ---------------------------------------------------------------------------
+
+const HELIX_COLS: [ColumnSpec; 20] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, true),
+    lit_col(10, 1),
+    text_col(11, 3, false, -1),
+    lit_col(14, 1),
+    text_col(15, 4, true, -1),
+    ColumnSpec::new(19, 1, ColumnKind::Char),
+    lit_col(20, 1),
+    int_col(21, 4, false),
+    ColumnSpec::new(25, 1, ColumnKind::Char),
+    lit_col(26, 1),
+    text_col(27, 4, true, -1),
+    ColumnSpec::new(31, 1, ColumnKind::Char),
+    lit_col(32, 1),
+    int_col(33, 4, false),
+    ColumnSpec::new(37, 1, ColumnKind::Char),
+    int_col(38, 2, true),
+    text_col(40, 30, true, -1),
+    lit_col(70, 1),
+    int_col(71, 5, true),
+];
+
+const SHEET_COLS: [ColumnSpec; 28] = [
+    ColumnSpec::new(0, 6, ColumnKind::Skip),
+    int_col(6, 4, true),
+    lit_col(10, 1),
+    text_col(11, 3, false, -1),
+    int_col(14, 2, false),
+    lit_col(16, 1),
+    text_col(17, 4, true, -1),
+    ColumnSpec::new(21, 1, ColumnKind::Char),
+    int_col(22, 4, false),
+    ColumnSpec::new(26, 1, ColumnKind::Char),
+    lit_col(27, 1),
+    text_col(28, 4, true, -1),
+    ColumnSpec::new(32, 1, ColumnKind::Char),
+    int_col(33, 4, false),
+    ColumnSpec::new(37, 1, ColumnKind::Char),
+    int_col(38, 2, false),
+    lit_col(40, 1),
+    text_col(41, 4, true, -1),
+    text_col(45, 4, true, -1),
+    ColumnSpec::new(49, 1, ColumnKind::Char),
+    int_col(50, 4, true),
+    ColumnSpec::new(54, 1, ColumnKind::Char),
+    lit_col(55, 1),
+    text_col(56, 4, true, -1),
+    text_col(60, 4, true, -1),
+    ColumnSpec::new(64, 1, ColumnKind::Char),
+    int_col(65, 4, true),
+    ColumnSpec::new(69, 1, ColumnKind::Char),
+];
+
+const SITE_COLS: [ColumnSpec; 26] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, false),
+    lit_col(10, 1),
+    text_col(11, 3, false, -1),
+    lit_col(14, 1),
+    int_col(15, 2, false),
+    lit_col(17, 1),
+    text_col(18, 4, true, -1),
+    ColumnSpec::new(22, 1, ColumnKind::Char),
+    int_col(23, 4, true),
+    ColumnSpec::new(27, 1, ColumnKind::Char),
+    lit_col(28, 1),
+    text_col(29, 4, true, -1),
+    ColumnSpec::new(33, 1, ColumnKind::Char),
+    int_col(34, 4, true),
+    ColumnSpec::new(38, 1, ColumnKind::Char),
+    lit_col(39, 1),
+    text_col(40, 4, true, -1),
+    ColumnSpec::new(44, 1, ColumnKind::Char),
+    int_col(45, 4, true),
+    ColumnSpec::new(49, 1, ColumnKind::Char),
+    lit_col(50, 1),
+    text_col(51, 4, true, -1),
+    ColumnSpec::new(55, 1, ColumnKind::Char),
+    int_col(56, 4, true),
+    ColumnSpec::new(60, 1, ColumnKind::Char),
+];
+
+const SSBOND_COLS: [ColumnSpec; 20] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, true),
+    lit_col(10, 1),
+    text_col(11, 4, true, -1),
+    ColumnSpec::new(15, 1, ColumnKind::Char),
+    lit_col(16, 1),
+    int_col(17, 4, false),
+    ColumnSpec::new(21, 1, ColumnKind::Char),
+    lit_col(22, 3),
+    text_col(25, 4, true, -1),
+    ColumnSpec::new(29, 1, ColumnKind::Char),
+    lit_col(30, 1),
+    int_col(31, 4, true),
+    ColumnSpec::new(35, 1, ColumnKind::Char),
+    ColumnSpec::new(36, 23, ColumnKind::Skip),
+    int_col(59, 6, true),
+    lit_col(65, 1),
+    int_col(66, 6, true),
+    lit_col(72, 1),
+    real_col(73, 5, 2),
+];
+
+const TER_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 6, ColumnKind::Skip),
+    int_col(6, 5, false),
+    ColumnSpec::new(11, 6, ColumnKind::Skip),
+    text_col(17, 4, true, -1),
+    ColumnSpec::new(21, 1, ColumnKind::Char),
+    int_col(22, 4, false),
+    ColumnSpec::new(26, 1, ColumnKind::Char),
+];
+
+const TURN_COLS: [ColumnSpec; 16] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, true),
+    lit_col(10, 1),
+    text_col(11, 3, false, -1),
+    lit_col(14, 1),
+    text_col(15, 4, true, -1),
+    ColumnSpec::new(19, 1, ColumnKind::Char),
+    int_col(20, 4, false),
+    ColumnSpec::new(24, 1, ColumnKind::Char),
+    lit_col(25, 1),
+    text_col(26, 4, true, -1),
+    ColumnSpec::new(30, 1, ColumnKind::Char),
+    int_col(31, 4, false),
+    ColumnSpec::new(35, 1, ColumnKind::Char),
+    ColumnSpec::new(36, 4, ColumnKind::Skip),
+    text_col(40, 30, true, -1),
+];
+
+const CMPONT_COLS: [ColumnSpec; 14] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, false),
+    lit_col(10, 1),
+    text_col(11, 4, false, -1),
+    ColumnSpec::new(15, 1, ColumnKind::Char),
+    lit_col(16, 1),
+    int_col(17, 4, false),
+    ColumnSpec::new(21, 1, ColumnKind::Char),
+    lit_col(22, 1),
+    text_col(23, 4, false, -1),
+    ColumnSpec::new(27, 1, ColumnKind::Char),
+    lit_col(28, 1),
+    int_col(29, 4, false),
+    ColumnSpec::new(33, 1, ColumnKind::Char),
+];
+
+const CONECT_COLS: [ColumnSpec; 12] = [
+    ColumnSpec::new(0, 6, ColumnKind::Skip),
+    int_col(6, 5, false),
+    int_col(11, 5, true),
+    int_col(16, 5, true),
+    int_col(21, 5, true),
+    int_col(26, 5, true),
+    int_col(31, 5, true),
+    int_col(36, 5, true),
+    int_col(41, 5, true),
+    int_col(46, 5, true),
+    int_col(51, 5, true),
+    int_col(56, 5, true),
+];
+
+const CRYST1_COLS: [ColumnSpec; 10] = [
+    ColumnSpec::new(0, 6, ColumnKind::Skip),
+    real_col(6, 9, 3),
+    real_col(15, 9, 3),
+    real_col(24, 9, 3),
+    real_col(33, 7, 2),
+    real_col(40, 7, 2),
+    real_col(47, 7, 2),
+    lit_col(54, 1),
+    text_col(55, 11, true, -1),
+    int_col(66, 4, false),
+];
+
+const MTRIX_COLS: [ColumnSpec; 11] = [
+    ColumnSpec::new(0, 5, ColumnKind::Skip),
+    int_col(5, 1, false),
+    lit_col(6, 1),
+    int_col(7, 3, false),
+    real_col(10, 10, 6),
+    real_col(20, 10, 6),
+    real_col(30, 10, 6),
+    ColumnSpec::new(40, 5, ColumnKind::Skip),
+    real_col(45, 10, 5),
+    lit_col(55, 3),
+    int_col(58, 2, true),
+];
+
+const ORIGX_SCALE_COLS: [ColumnSpec; 8] = [
+    ColumnSpec::new(0, 5, ColumnKind::Skip),
+    int_col(5, 1, false),
+    ColumnSpec::new(6, 4, ColumnKind::Skip),
+    real_col(10, 10, 6),
+    real_col(20, 10, 6),
+    real_col(30, 10, 6),
+    ColumnSpec::new(40, 5, ColumnKind::Skip),
+    real_col(45, 10, 5),
+];
+
+const SYMOP_COLS: [ColumnSpec; 9] = [
+    ColumnSpec::new(0, 5, ColumnKind::Skip),
+    int_col(5, 1, false),
+    lit_col(6, 1),
+    int_col(7, 3, false),
+    real_col(10, 10, 6),
+    real_col(20, 10, 6),
+    real_col(30, 10, 6),
+    ColumnSpec::new(40, 5, ColumnKind::Skip),
+    real_col(45, 10, 5),
+];
+
+const REVDAT_READ_COLS: [ColumnSpec; 17] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, true),
+    int_col(10, 2, true),
+    lit_col(12, 1),
+    text_col(13, 9, true, -1),
+    lit_col(22, 1),
+    text_col(23, 4, false, -1),
+    lit_col(27, 4),
+    int_col(31, 1, false),
+    lit_col(32, 7),
+    text_col(39, 6, true, -1),
+    lit_col(45, 1),
+    text_col(46, 6, true, -1),
+    lit_col(52, 1),
+    text_col(53, 6, true, -1),
+    lit_col(59, 1),
+    text_col(60, 6, true, -1),
+];
+
+const REVDAT_WRITE_COLS: [ColumnSpec; 14] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, true),
+    int_col(10, 2, true),
+    lit_col(12, 1),
+    text_col(13, 9, true, -1),
+    lit_col(22, 1),
+    text_col(23, 4, false, -1),
+    lit_col(27, 4),
+    int_col(31, 1, false),
+    lit_col(32, 7),
+    text_col(39, 7, true, -1),
+    text_col(46, 7, true, -1),
+    text_col(53, 7, true, -1),
+    text_col(60, 6, true, -1),
+];
+
+const SEQRES_COLS: [ColumnSpec; 21] = [
+    ColumnSpec::new(0, 6, ColumnKind::Skip),
+    int_col(6, 4, false),
+    lit_col(10, 1),
+    ColumnSpec::new(11, 1, ColumnKind::Char),
+    lit_col(12, 1),
+    int_col(13, 4, false),
+    lit_col(17, 2),
+    text_col(19, 4, true, -1),
+    text_col(23, 4, true, -1),
+    text_col(27, 4, true, -1),
+    text_col(31, 4, true, -1),
+    text_col(35, 4, true, -1),
+    text_col(39, 4, true, -1),
+    text_col(43, 4, true, -1),
+    text_col(47, 4, true, -1),
+    text_col(51, 4, true, -1),
+    text_col(55, 4, true, -1),
+    text_col(59, 4, true, -1),
+    text_col(63, 4, true, -1),
+    text_col(67, 4, true, -1),
+    text_col(71, 4, true, -1),
+];
+
+const SPLIT_READ_COLS: [ColumnSpec; 30] = {
+    let mut cols = [ColumnSpec::new(0, 0, ColumnKind::Skip); 30];
+    cols[0] = ColumnSpec::new(0, 8, ColumnKind::Skip);
+    cols[1] = int_col(8, 2, true);
+    cols[2] = lit_col(10, 1);
+    let mut i = 0;
+    while i < 14 {
+        // the array indexes step by 2 (literal, id pairs); the column
+        // offsets step by 5 per pair
+        cols[3 + i * 2] = text_col(11 + i as u16 * 5, 4, false, -1);
+        if i + 1 < 14 {
+            cols[4 + i * 2] = lit_col(15 + i as u16 * 5, 1);
+        }
+        i += 1;
+    }
+    cols
+};
+
+const SPLIT_WRITE_COLS: [ColumnSpec; 17] = {
+    let mut cols = [ColumnSpec::new(0, 0, ColumnKind::Skip); 17];
+    cols[0] = ColumnSpec::new(0, 8, ColumnKind::Skip);
+    cols[1] = int_col(8, 2, true);
+    cols[2] = lit_col(10, 1);
+    let mut i = 0;
+    while i < 13 {
+        cols[3 + i] = text_col(11 + i as u16 * 5, 5, true, -1);
+        i += 1;
+    }
+    cols[16] = text_col(76, 4, true, -1);
+    cols
+};
+
+const OBSLTE_READ_COLS: [ColumnSpec; 24] = {
+    let mut cols = [ColumnSpec::new(0, 0, ColumnKind::Skip); 24];
+    cols[0] = ColumnSpec::new(0, 8, ColumnKind::Skip);
+    cols[1] = int_col(8, 2, true);
+    cols[2] = lit_col(10, 1);
+    cols[3] = text_col(11, 9, true, -1);
+    cols[4] = lit_col(20, 1);
+    cols[5] = text_col(21, 4, false, -1);
+    cols[6] = ColumnSpec::new(25, 6, ColumnKind::Skip);
+    let mut i = 0;
+    while i < 9 {
+        // the array indexes step by 2 (literal, id pairs); the column
+        // offsets step by 5 per pair
+        cols[7 + i * 2] = text_col(31 + i as u16 * 5, 4, false, -1);
+        if i + 1 < 9 {
+            cols[8 + i * 2] = lit_col(35 + i as u16 * 5, 1);
+        }
+        i += 1;
+    }
+    cols
+};
+
+const OBSLTE_WRITE_COLS: [ColumnSpec; 15] = {
+    let mut cols = [ColumnSpec::new(0, 0, ColumnKind::Skip); 15];
+    cols[0] = ColumnSpec::new(0, 8, ColumnKind::Skip);
+    cols[1] = int_col(8, 2, true);
+    cols[2] = lit_col(10, 1);
+    cols[3] = text_col(11, 9, true, -1);
+    cols[4] = lit_col(20, 1);
+    cols[5] = text_col(21, 10, true, -1);
+    let mut i = 0;
+    while i < 8 {
+        cols[6 + i] = text_col(31 + i as u16 * 5, 5, true, -1);
+        i += 1;
+    }
+    cols[14] = text_col(71, 4, true, -1);
+    cols
+};
+
+const MASTER_COLS: [ColumnSpec; 13] = [
+    ColumnSpec::new(0, 10, ColumnKind::Skip),
+    int_col(10, 5, false),
+    int_col(15, 5, false),
+    int_col(20, 5, false),
+    int_col(25, 5, false),
+    int_col(30, 5, false),
+    int_col(35, 5, false),
+    int_col(40, 5, false),
+    int_col(45, 5, false),
+    int_col(50, 5, false),
+    int_col(55, 5, false),
+    int_col(60, 5, false),
+    int_col(65, 5, false),
+];
+
+const AGGRGT_COLS: [ColumnSpec; 34] = {
+    let mut cols = [ColumnSpec::new(0, 0, ColumnKind::Skip); 34];
+    cols[0] = ColumnSpec::new(0, 7, ColumnKind::Skip);
+    cols[1] = int_col(7, 3, false);
+    cols[2] = lit_col(10, 1);
+    cols[3] = int_col(11, 3, false);
+    let mut i = 0;
+    while i < 14 {
+        // the array indexes step by 2 (literal, int pairs); the column
+        // offsets step by 4 per pair. The C++ table carries two trailing
+        // entries (columns 70-73) no binder touches; they are ported
+        // verbatim.
+        cols[4 + i * 2] = lit_col(14 + i as u16 * 4, 1);
+        cols[5 + i * 2] = int_col(15 + i as u16 * 4, 3, false);
+        i += 1;
+    }
+    cols[32] = lit_col(70, 1);
+    cols[33] = int_col(71, 3, false);
+    cols
+};
+
+const TRNSFM_COLS: [ColumnSpec; 6] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, false),
+    lit_col(10, 1),
+    int_col(11, 3, false),
+    lit_col(14, 1),
+    int_col(15, 3, false),
+];
+
+const TVECT_COLS: [ColumnSpec; 6] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, true),
+    real_col(10, 10, 5),
+    real_col(20, 10, 5),
+    real_col(30, 10, 5),
+    text_col(40, 30, true, -1),
+];
+
+const HET_COLS: [ColumnSpec; 10] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    text_col(7, 4, true, -1),
+    lit_col(11, 1),
+    ColumnSpec::new(12, 1, ColumnKind::Char),
+    int_col(13, 4, false),
+    ColumnSpec::new(17, 1, ColumnKind::Char),
+    lit_col(18, 2),
+    int_col(20, 5, false),
+    ColumnSpec::new(25, 5, ColumnKind::Skip),
+    text_col(30, 40, true, -1),
+];
+
+const FORMUL_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 8, ColumnKind::Skip),
+    int_col(8, 2, true),
+    lit_col(10, 2),
+    text_col(12, 4, true, -1),
+    int_col(16, 2, true),
+    ColumnSpec::new(18, 1, ColumnKind::Char),
+    text_col(19, 51, true, -1),
+];
+
+const HEADER_COLS: [ColumnSpec; 5] = [
+    ColumnSpec::new(0, 10, ColumnKind::Skip),
+    text_col(10, 40, true, -1),
+    text_col(50, 9, false, -1),
+    lit_col(59, 3),
+    text_col(62, 4, false, -1),
+];
+
+// HEADER writes a different geometry than it reads: the legacy writer
+// renders the date left-justified in 11 columns followed by a literal
+// space (so a short or spilled date sits at the left of its field),
+// while the reader slices a 9-column date. Well-formed 9-character
+// dates render identically either way; an overlong classification that
+// spills into the date columns does not.
+const HEADER_WRITE_COLS: [ColumnSpec; 5] = [
+    ColumnSpec::new(0, 10, ColumnKind::Skip),
+    text_col(10, 40, true, -1),
+    text_col(50, 11, true, -1),
+    lit_col(61, 1),
+    text_col(62, 4, true, -1),
+];
+
+const CAVEAT_COLS: [ColumnSpec; 6] = [
+    ColumnSpec::new(0, 8, ColumnKind::Skip),
+    int_col(8, 2, true),
+    lit_col(10, 1),
+    text_col(11, 4, false, -1),
+    lit_col(15, 4),
+    text_col(19, 60, true, -1),
+];
+
+const JRNL_COLS: [ColumnSpec; 2] = [
+    ColumnSpec::new(0, 12, ColumnKind::Skip),
+    text_col(12, 67, true, -1),
+];
+
+// The description family reads identically but writes in two styles:
+// FTNOTE and REMARK render %3D (zero as blanks) and a left-justified
+// text, while AGRDES, SYMDES, MTXDES, and CMPDES render a plain %3d and
+// a right-justified 68-column text.
+const AGRDES_COLS: [ColumnSpec; 4] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, true),
+    lit_col(10, 1),
+    text_col(11, 68, true, -1),
+];
+
+const AGRDES_PLAIN_WRITE_COLS: [ColumnSpec; 4] = [
+    ColumnSpec::new(0, 7, ColumnKind::Skip),
+    int_col(7, 3, false),
+    lit_col(10, 1),
+    text_col(11, 68, false, -1),
+];
+
+// ANISOU and SIGUIJ share the atom-layout identification columns and the
+// six %7D thermal tensors (zero rendered as blanks on write).
+const ANISOU_COLS: [ColumnSpec; 16] = [
+    ColumnSpec::new(0, 6, ColumnKind::Skip),
+    int_col(6, 5, false),
+    lit_col(11, 1),
+    text_col(12, 4, true, -1),
+    ColumnSpec::new(16, 1, ColumnKind::Char),
+    text_col(17, 4, true, -1),
+    ColumnSpec::new(21, 1, ColumnKind::Char),
+    int_col(22, 4, false),
+    ColumnSpec::new(26, 1, ColumnKind::Char),
+    lit_col(27, 1),
+    int_col(28, 7, false),
+    int_col(35, 7, false),
+    int_col(42, 7, false),
+    int_col(49, 7, false),
+    int_col(56, 7, false),
+    int_col(63, 7, false),
+];
+
+// SIGUIJ writes the same layout as ANISOU except that the u columns use
+// the zero-as-blank emitter (%7D), as the legacy write table does.
+const SIGUIJ_WRITE_COLS: [ColumnSpec; 16] = [
+    ColumnSpec::new(0, 6, ColumnKind::Skip),
+    int_col(6, 5, false),
+    lit_col(11, 1),
+    text_col(12, 4, true, -1),
+    ColumnSpec::new(16, 1, ColumnKind::Char),
+    text_col(17, 4, true, -1),
+    ColumnSpec::new(21, 1, ColumnKind::Char),
+    int_col(22, 4, false),
+    ColumnSpec::new(26, 1, ColumnKind::Char),
+    lit_col(27, 1),
+    int_col(28, 7, true),
+    int_col(35, 7, true),
+    int_col(42, 7, true),
+    int_col(49, 7, true),
+    int_col(56, 7, true),
+    int_col(63, 7, true),
+];
+
+// MODEL reads its number from columns 7-14 (non-standard layout used by
+// the repository fixtures) but writes %5d at columns 10-14; the pinned
+// quirk round-trips because both parse to the same value.
+const MODEL_READ_COLS: [ColumnSpec; 2] = [
+    ColumnSpec::new(0, 6, ColumnKind::Skip),
+    int_col(6, 8, false),
+];
+
+const MODEL_WRITE_COLS: [ColumnSpec; 2] = [
+    ColumnSpec::new(0, 9, ColumnKind::Skip),
+    int_col(9, 5, false),
+];
+
+const NUMMDL_COLS: [ColumnSpec; 2] = [
+    ColumnSpec::new(0, 10, ColumnKind::Skip),
+    int_col(10, 4, false),
+];
+
+const NUMMDL_WRITE_COLS: [ColumnSpec; 2] = [
+    ColumnSpec::new(0, 10, ColumnKind::Skip),
+    ColumnSpec {
+        offset: 10,
+        width: 4,
+        kind: ColumnKind::Int,
+        places: 0,
+        left_justify: true,
+        fill: b' ',
+        zero_as_blank: false,
+        precision: -1,
+    },
+];
+
+/// Reads one Residue group (name, chain, sequence, insertion code) at the
+/// given column base; the sequence number is required.
+fn read_residue(
+    reader: &mut ColumnReader,
+    cols: &[ColumnSpec],
+    base: usize,
+) -> Option<crate::payload::Residue> {
+    let name = reader.read_string(cols[base].width as usize);
+    let chain_id = read_char(reader, cols[base + 1].width as usize);
+    let (seq, ok) = reader.read_int(cols[base + 2].width as usize);
+    if !ok {
+        return None;
+    }
+    let insert_code = read_char(reader, cols[base + 3].width as usize);
+    Some(crate::payload::Residue {
+        name,
+        chain_id,
+        seq_num: seq as i32,
+        insert_code,
+    })
+}
+
+fn write_residue(
+    residue: &crate::payload::Residue,
+    writer: &mut ColumnWriter,
+    cols: &[ColumnSpec],
+    base: usize,
+) {
+    writer.write_string(&residue.name, &cols[base]);
+    writer.write_char(residue.chain_id as u8, &cols[base + 1]);
+    writer.write_int(i64::from(residue.seq_num), &cols[base + 2]);
+    writer.write_char(residue.insert_code as u8, &cols[base + 3]);
+}
+
+/// Writes the family's record-name prefix, asserting it exactly fills the
+/// region before the first column.
+fn write_family_prefix(writer: &mut ColumnWriter, name: &[u8], cols: &[ColumnSpec]) {
+    let expected = if cols[0].kind == ColumnKind::Skip {
+        cols[0].width as usize
+    } else {
+        cols[0].offset as usize
+    };
+    debug_assert_eq!(name.len(), expected);
+    writer.write_literal(0, name);
+}
+
+/// Reads one residue group whose columns sit around a separator literal
+/// (the HELIX/SSBOND/CMPONT `%4s%c %4d%c` shape): name and chain at
+/// base/base+1, the literal at base+2, sequence and insertion code at
+/// base+3/base+4.
+fn read_residue_separated(
+    reader: &mut ColumnReader,
+    cols: &[ColumnSpec],
+    base: usize,
+) -> Option<crate::payload::Residue> {
+    let name = reader.read_string(cols[base].width as usize);
+    let chain_id = read_char(reader, cols[base + 1].width as usize);
+    if !reader.match_literals(cols[base + 2].fill, cols[base + 2].width as usize) {
+        return None;
+    }
+    let (seq, ok) = reader.read_int(cols[base + 3].width as usize);
+    if !ok {
+        return None;
+    }
+    let insert_code = read_char(reader, cols[base + 4].width as usize);
+    Some(crate::payload::Residue {
+        name,
+        chain_id,
+        seq_num: seq as i32,
+        insert_code,
+    })
+}
+
+fn write_residue_separated(
+    residue: &crate::payload::Residue,
+    writer: &mut ColumnWriter,
+    cols: &[ColumnSpec],
+    base: usize,
+) {
+    writer.write_string(&residue.name, &cols[base]);
+    writer.write_char(residue.chain_id as u8, &cols[base + 1]);
+    writer.write_int(i64::from(residue.seq_num), &cols[base + 3]);
+    writer.write_char(residue.insert_code as u8, &cols[base + 4]);
+}
+
+fn parse_helix(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(HELIX_COLS[0].width as usize);
+    let h = payload_mut!(record, Helix);
+    let (v, ok) = reader.read_int(HELIX_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    h.serial_num = v as i32;
+    if !reader.match_literals(HELIX_COLS[2].fill, HELIX_COLS[2].width as usize) {
+        return None;
+    }
+    h.id = reader.read_string(HELIX_COLS[3].width as usize);
+    if !reader.match_literals(HELIX_COLS[4].fill, HELIX_COLS[4].width as usize) {
+        return None;
+    }
+    for i in 0..2 {
+        if i > 0 && !reader.match_literals(HELIX_COLS[10].fill, HELIX_COLS[10].width as usize) {
+            return None;
+        }
+        h.residues[i] = read_residue_separated(reader, &HELIX_COLS, 5 + i * 6)?;
+    }
+    let (v, ok) = reader.read_int(HELIX_COLS[16].width as usize);
+    if !ok {
+        return None;
+    }
+    h.kind = v as i32;
+    h.comment = reader.read_string(HELIX_COLS[17].width as usize);
+    if !reader.match_literals(HELIX_COLS[18].fill, HELIX_COLS[18].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(HELIX_COLS[19].width as usize);
+    if !ok {
+        return None;
+    }
+    h.length = v as i32;
+    Some(())
+}
+
+fn write_helix(h: &crate::payload::HelixRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"HELIX  ", &HELIX_COLS);
+    writer.write_int(i64::from(h.serial_num), &HELIX_COLS[1]);
+    writer.write_string(&h.id, &HELIX_COLS[3]);
+    for i in 0..2 {
+        write_residue_separated(&h.residues[i], writer, &HELIX_COLS, 5 + i * 6);
+    }
+    writer.write_int(i64::from(h.kind), &HELIX_COLS[16]);
+    writer.write_string(&h.comment, &HELIX_COLS[17]);
+    writer.write_int(i64::from(h.length), &HELIX_COLS[19]);
+}
+
+fn parse_sheet(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(SHEET_COLS[0].width as usize);
+    let s = payload_mut!(record, Sheet);
+    let (v, ok) = reader.read_int(SHEET_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    s.strand_num = v as i32;
+    if !reader.match_literals(SHEET_COLS[2].fill, SHEET_COLS[2].width as usize) {
+        return None;
+    }
+    s.id = reader.read_string(SHEET_COLS[3].width as usize);
+    let (v, ok) = reader.read_int(SHEET_COLS[4].width as usize);
+    if !ok {
+        return None;
+    }
+    s.count = v as i32;
+    if !reader.match_literals(SHEET_COLS[5].fill, SHEET_COLS[5].width as usize) {
+        return None;
+    }
+    s.residues[0] = read_residue(reader, &SHEET_COLS, 6)?;
+    if !reader.match_literals(SHEET_COLS[10].fill, SHEET_COLS[10].width as usize) {
+        return None;
+    }
+    s.residues[1] = read_residue(reader, &SHEET_COLS, 11)?;
+    let (v, ok) = reader.read_int(SHEET_COLS[15].width as usize);
+    if !ok {
+        return None;
+    }
+    s.sense = v as i32;
+    if !reader.match_literals(SHEET_COLS[16].fill, SHEET_COLS[16].width as usize) {
+        return None;
+    }
+    s.atoms[0].name = reader.read_string(SHEET_COLS[17].width as usize);
+    s.atoms[0].residue = read_residue(reader, &SHEET_COLS, 18)?;
+    if !reader.match_literals(SHEET_COLS[22].fill, SHEET_COLS[22].width as usize) {
+        return None;
+    }
+    s.atoms[1].name = reader.read_string(SHEET_COLS[23].width as usize);
+    s.atoms[1].residue = read_residue(reader, &SHEET_COLS, 24)?;
+    Some(())
+}
+
+fn write_sheet(s: &crate::payload::SheetRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"SHEET ", &SHEET_COLS);
+    writer.write_int(i64::from(s.strand_num), &SHEET_COLS[1]);
+    writer.write_string(&s.id, &SHEET_COLS[3]);
+    writer.write_int(i64::from(s.count), &SHEET_COLS[4]);
+    write_residue(&s.residues[0], writer, &SHEET_COLS, 6);
+    write_residue(&s.residues[1], writer, &SHEET_COLS, 11);
+    writer.write_int(i64::from(s.sense), &SHEET_COLS[15]);
+    writer.write_string(&s.atoms[0].name, &SHEET_COLS[17]);
+    write_residue(&s.atoms[0].residue, writer, &SHEET_COLS, 18);
+    writer.write_string(&s.atoms[1].name, &SHEET_COLS[23]);
+    write_residue(&s.atoms[1].residue, writer, &SHEET_COLS, 24);
+}
+
+fn parse_site(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(SITE_COLS[0].width as usize);
+    let s = payload_mut!(record, Site);
+    let (v, ok) = reader.read_int(SITE_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    s.seq_num = v as i32;
+    if !reader.match_literals(SITE_COLS[2].fill, SITE_COLS[2].width as usize) {
+        return None;
+    }
+    s.id = reader.read_string(SITE_COLS[3].width as usize);
+    if !reader.match_literals(SITE_COLS[4].fill, SITE_COLS[4].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(SITE_COLS[5].width as usize);
+    if !ok {
+        return None;
+    }
+    s.count = v as i32;
+    for i in 0..4 {
+        let base = 6 + i * 5;
+        if !reader.match_literals(SITE_COLS[base].fill, SITE_COLS[base].width as usize) {
+            return None;
+        }
+        s.residues[i] = read_residue(reader, &SITE_COLS, base + 1)?;
+    }
+    Some(())
+}
+
+fn write_site(s: &crate::payload::SiteRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"SITE   ", &SITE_COLS);
+    writer.write_int(i64::from(s.seq_num), &SITE_COLS[1]);
+    writer.write_string(&s.id, &SITE_COLS[3]);
+    writer.write_int(i64::from(s.count), &SITE_COLS[5]);
+    for i in 0..4 {
+        write_residue(&s.residues[i], writer, &SITE_COLS, 7 + i * 5);
+    }
+}
+
+fn parse_ssbond(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(SSBOND_COLS[0].width as usize);
+    let s = payload_mut!(record, Ssbond);
+    let (v, ok) = reader.read_int(SSBOND_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    s.seq_num = v as i32;
+    if !reader.match_literals(SSBOND_COLS[2].fill, SSBOND_COLS[2].width as usize) {
+        return None;
+    }
+    for i in 0..2 {
+        if i > 0 && !reader.match_literals(SSBOND_COLS[8].fill, SSBOND_COLS[8].width as usize) {
+            return None;
+        }
+        s.residues[i] = read_residue_separated(reader, &SSBOND_COLS, 3 + i * 6)?;
+    }
+    reader.skip_chars(SSBOND_COLS[14].width as usize);
+    let (v, ok) = reader.read_int(SSBOND_COLS[15].width as usize);
+    if !ok {
+        return None;
+    }
+    s.sym1 = v as i32;
+    if !reader.match_literals(SSBOND_COLS[16].fill, SSBOND_COLS[16].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(SSBOND_COLS[17].width as usize);
+    if !ok {
+        return None;
+    }
+    s.sym2 = v as i32;
+    if !reader.match_literals(SSBOND_COLS[18].fill, SSBOND_COLS[18].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_real(SSBOND_COLS[19].width as usize);
+    if !ok {
+        return None;
+    }
+    s.length = v;
+    Some(())
+}
+
+fn write_ssbond(s: &crate::payload::SsbondRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"SSBOND ", &SSBOND_COLS);
+    writer.write_int(i64::from(s.seq_num), &SSBOND_COLS[1]);
+    for i in 0..2 {
+        write_residue_separated(&s.residues[i], writer, &SSBOND_COLS, 3 + i * 6);
+    }
+    writer.write_int(i64::from(s.sym1), &SSBOND_COLS[15]);
+    writer.write_int(i64::from(s.sym2), &SSBOND_COLS[17]);
+    writer.write_real(s.length, &SSBOND_COLS[19]);
+}
+
+fn parse_ter(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(TER_COLS[0].width as usize);
+    let t = payload_mut!(record, Ter);
+    let (v, ok) = reader.read_int(TER_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    t.serial_num = v as i32;
+    reader.skip_chars(TER_COLS[2].width as usize);
+    t.residue = read_residue(reader, &TER_COLS, 3)?;
+    Some(())
+}
+
+fn write_ter(t: &crate::payload::TerRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"TER   ", &TER_COLS);
+    writer.write_int(i64::from(t.serial_num), &TER_COLS[1]);
+    write_residue(&t.residue, writer, &TER_COLS, 3);
+}
+
+fn parse_turn(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(TURN_COLS[0].width as usize);
+    let t = payload_mut!(record, Turn);
+    let (v, ok) = reader.read_int(TURN_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    t.seq_num = v as i32;
+    if !reader.match_literals(TURN_COLS[2].fill, TURN_COLS[2].width as usize) {
+        return None;
+    }
+    t.id = reader.read_string(TURN_COLS[3].width as usize);
+    if !reader.match_literals(TURN_COLS[4].fill, TURN_COLS[4].width as usize) {
+        return None;
+    }
+    t.residues[0] = read_residue(reader, &TURN_COLS, 5)?;
+    if !reader.match_literals(TURN_COLS[9].fill, TURN_COLS[9].width as usize) {
+        return None;
+    }
+    t.residues[1] = read_residue(reader, &TURN_COLS, 10)?;
+    reader.skip_chars(TURN_COLS[14].width as usize);
+    t.comment = reader.read_string(TURN_COLS[15].width as usize);
+    Some(())
+}
+
+fn write_turn(t: &crate::payload::TurnRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"TURN   ", &TURN_COLS);
+    writer.write_int(i64::from(t.seq_num), &TURN_COLS[1]);
+    writer.write_string(&t.id, &TURN_COLS[3]);
+    write_residue(&t.residues[0], writer, &TURN_COLS, 5);
+    write_residue(&t.residues[1], writer, &TURN_COLS, 10);
+    writer.write_string(&t.comment, &TURN_COLS[15]);
+}
+
+fn parse_cmpont(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(CMPONT_COLS[0].width as usize);
+    let c = payload_mut!(record, Cmpont);
+    let (v, ok) = reader.read_int(CMPONT_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    c.seq_num = v as i32;
+    if !reader.match_literals(CMPONT_COLS[2].fill, CMPONT_COLS[2].width as usize) {
+        return None;
+    }
+    for i in 0..2 {
+        if i > 0 && !reader.match_literals(CMPONT_COLS[8].fill, CMPONT_COLS[8].width as usize) {
+            return None;
+        }
+        c.residues[i] = read_residue_separated(reader, &CMPONT_COLS, 3 + i * 6)?;
+    }
+    Some(())
+}
+
+fn write_cmpont(c: &crate::payload::CmpontRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"CMPONT ", &CMPONT_COLS);
+    writer.write_int(i64::from(c.seq_num), &CMPONT_COLS[1]);
+    for i in 0..2 {
+        write_residue_separated(&c.residues[i], writer, &CMPONT_COLS, 3 + i * 6);
+    }
+}
+
+fn parse_conect(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(CONECT_COLS[0].width as usize);
+    let c = payload_mut!(record, Conect);
+    let (v, ok) = reader.read_int(CONECT_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    c.serial_num = v as i32;
+    // columns 2-5: covalent[0..3]; columns 6-7: bonds[0].hydrogen[0..1];
+    // column 8: bonds[0].salt; columns 9-10: bonds[1].hydrogen[0..1];
+    // column 11: bonds[1].salt
+    for i in 0..4 {
+        let (v, ok) = reader.read_int(CONECT_COLS[2 + i].width as usize);
+        if !ok {
+            return None;
+        }
+        c.covalent[i] = v as i32;
+    }
+    let (v, ok) = reader.read_int(CONECT_COLS[6].width as usize);
+    if !ok {
+        return None;
+    }
+    c.bonds[0].hydrogen[0] = v as i32;
+    let (v, ok) = reader.read_int(CONECT_COLS[7].width as usize);
+    if !ok {
+        return None;
+    }
+    c.bonds[0].hydrogen[1] = v as i32;
+    let (v, ok) = reader.read_int(CONECT_COLS[8].width as usize);
+    if !ok {
+        return None;
+    }
+    c.bonds[0].salt = v as i32;
+    let (v, ok) = reader.read_int(CONECT_COLS[9].width as usize);
+    if !ok {
+        return None;
+    }
+    c.bonds[1].hydrogen[0] = v as i32;
+    let (v, ok) = reader.read_int(CONECT_COLS[10].width as usize);
+    if !ok {
+        return None;
+    }
+    c.bonds[1].hydrogen[1] = v as i32;
+    let (v, ok) = reader.read_int(CONECT_COLS[11].width as usize);
+    if !ok {
+        return None;
+    }
+    c.bonds[1].salt = v as i32;
+    Some(())
+}
+
+fn write_conect(c: &crate::payload::ConectRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"CONECT", &CONECT_COLS);
+    writer.write_int(i64::from(c.serial_num), &CONECT_COLS[1]);
+    for i in 0..4 {
+        writer.write_int(i64::from(c.covalent[i]), &CONECT_COLS[2 + i]);
+    }
+    writer.write_int(i64::from(c.bonds[0].hydrogen[0]), &CONECT_COLS[6]);
+    writer.write_int(i64::from(c.bonds[0].hydrogen[1]), &CONECT_COLS[7]);
+    writer.write_int(i64::from(c.bonds[0].salt), &CONECT_COLS[8]);
+    writer.write_int(i64::from(c.bonds[1].hydrogen[0]), &CONECT_COLS[9]);
+    writer.write_int(i64::from(c.bonds[1].hydrogen[1]), &CONECT_COLS[10]);
+    writer.write_int(i64::from(c.bonds[1].salt), &CONECT_COLS[11]);
+}
+
+fn parse_cryst1(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(CRYST1_COLS[0].width as usize);
+    let c = payload_mut!(record, Cryst1);
+    for (index, field) in CRYST1_COLS[1..7].iter().enumerate() {
+        let (v, ok) = reader.read_real(field.width as usize);
+        if !ok {
+            return None;
+        }
+        match index {
+            0 => c.a = v,
+            1 => c.b = v,
+            2 => c.c = v,
+            3 => c.alpha = v,
+            4 => c.beta = v,
+            _ => c.gamma = v,
+        }
+    }
+    if !reader.match_literals(CRYST1_COLS[7].fill, CRYST1_COLS[7].width as usize) {
+        return None;
+    }
+    c.space_grp = reader.read_string(CRYST1_COLS[8].width as usize);
+    let (v, ok) = reader.read_int(CRYST1_COLS[9].width as usize);
+    if !ok {
+        return None;
+    }
+    c.z = v as i32;
+    Some(())
+}
+
+fn write_cryst1(c: &crate::payload::Cryst1Record, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"CRYST1", &CRYST1_COLS);
+    for (value, field) in [
+        (c.a, &CRYST1_COLS[1]),
+        (c.b, &CRYST1_COLS[2]),
+        (c.c, &CRYST1_COLS[3]),
+        (c.alpha, &CRYST1_COLS[4]),
+        (c.beta, &CRYST1_COLS[5]),
+        (c.gamma, &CRYST1_COLS[6]),
+    ] {
+        writer.write_real(value, field);
+    }
+    writer.write_string(&c.space_grp, &CRYST1_COLS[8]);
+    writer.write_int(i64::from(c.z), &CRYST1_COLS[9]);
+}
+
+fn parse_mtrix(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(MTRIX_COLS[0].width as usize);
+    let m = payload_mut!(record, Mtrix);
+    let (v, ok) = reader.read_int(MTRIX_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    m.row_num = v as i32;
+    if !reader.match_literals(MTRIX_COLS[2].fill, MTRIX_COLS[2].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(MTRIX_COLS[3].width as usize);
+    if !ok {
+        return None;
+    }
+    m.serial_num = v as i32;
+    for (index, field) in MTRIX_COLS[4..7].iter().enumerate() {
+        let (v, ok) = reader.read_real(field.width as usize);
+        if !ok {
+            return None;
+        }
+        match index {
+            0 => m.m1 = v,
+            1 => m.m2 = v,
+            _ => m.m3 = v,
+        }
+    }
+    reader.skip_chars(MTRIX_COLS[7].width as usize);
+    let (v, ok) = reader.read_real(MTRIX_COLS[8].width as usize);
+    if !ok {
+        return None;
+    }
+    m.v = v;
+    if !reader.match_literals(MTRIX_COLS[9].fill, MTRIX_COLS[9].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(MTRIX_COLS[10].width as usize);
+    if !ok {
+        return None;
+    }
+    m.given = v as i32;
+    Some(())
+}
+
+fn write_mtrix(m: &crate::payload::MtrixRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"MTRIX", &MTRIX_COLS);
+    writer.write_int(i64::from(m.row_num), &MTRIX_COLS[1]);
+    writer.write_int(i64::from(m.serial_num), &MTRIX_COLS[3]);
+    for (value, field) in [
+        (m.m1, &MTRIX_COLS[4]),
+        (m.m2, &MTRIX_COLS[5]),
+        (m.m3, &MTRIX_COLS[6]),
+    ] {
+        writer.write_real(value, field);
+    }
+    writer.write_real(m.v, &MTRIX_COLS[8]);
+    writer.write_int(i64::from(m.given), &MTRIX_COLS[10]);
+}
+
+fn parse_origx_scale(reader: &mut ColumnReader, record: &mut Record, scale: bool) -> Option<()> {
+    reader.skip_chars(ORIGX_SCALE_COLS[0].width as usize);
+    let (row, ok) = reader.read_int(ORIGX_SCALE_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    reader.skip_chars(ORIGX_SCALE_COLS[2].width as usize);
+    let mut values = [0.0f64; 4];
+    for (index, field) in ORIGX_SCALE_COLS[3..6].iter().enumerate() {
+        let (v, ok) = reader.read_real(field.width as usize);
+        if !ok {
+            return None;
+        }
+        values[index] = v;
+    }
+    reader.skip_chars(ORIGX_SCALE_COLS[6].width as usize);
+    let (v, ok) = reader.read_real(ORIGX_SCALE_COLS[7].width as usize);
+    if !ok {
+        return None;
+    }
+    values[3] = v;
+    if scale {
+        let s = payload_mut!(record, Scale);
+        s.row_num = row as i32;
+        [s.s1, s.s2, s.s3] = values[..3].try_into().unwrap();
+        s.u = values[3];
+    } else {
+        let o = payload_mut!(record, Origx);
+        o.row_num = row as i32;
+        [o.o1, o.o2, o.o3] = values[..3].try_into().unwrap();
+        o.t = values[3];
+    }
+    Some(())
+}
+
+fn write_origx_scale(record: &Record, writer: &mut ColumnWriter, scale: bool) {
+    write_family_prefix(
+        writer,
+        if scale { b"SCALE" } else { b"ORIGX" },
+        &ORIGX_SCALE_COLS,
+    );
+    if scale {
+        let s = payload_ref!(record, Scale);
+        writer.write_int(i64::from(s.row_num), &ORIGX_SCALE_COLS[1]);
+        for (value, field) in [
+            (s.s1, &ORIGX_SCALE_COLS[3]),
+            (s.s2, &ORIGX_SCALE_COLS[4]),
+            (s.s3, &ORIGX_SCALE_COLS[5]),
+            (s.u, &ORIGX_SCALE_COLS[7]),
+        ] {
+            writer.write_real(value, field);
+        }
+    } else {
+        let o = payload_ref!(record, Origx);
+        writer.write_int(i64::from(o.row_num), &ORIGX_SCALE_COLS[1]);
+        for (value, field) in [
+            (o.o1, &ORIGX_SCALE_COLS[3]),
+            (o.o2, &ORIGX_SCALE_COLS[4]),
+            (o.o3, &ORIGX_SCALE_COLS[5]),
+            (o.t, &ORIGX_SCALE_COLS[7]),
+        ] {
+            writer.write_real(value, field);
+        }
+    }
+}
+
+fn parse_symop(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(SYMOP_COLS[0].width as usize);
+    let s = payload_mut!(record, Symop);
+    let (v, ok) = reader.read_int(SYMOP_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    s.row_num = v as i32;
+    if !reader.match_literals(SYMOP_COLS[2].fill, SYMOP_COLS[2].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(SYMOP_COLS[3].width as usize);
+    if !ok {
+        return None;
+    }
+    s.serial_num = v as i32;
+    for (index, field) in SYMOP_COLS[4..7].iter().enumerate() {
+        let (v, ok) = reader.read_real(field.width as usize);
+        if !ok {
+            return None;
+        }
+        match index {
+            0 => s.s1 = v,
+            1 => s.s2 = v,
+            _ => s.s3 = v,
+        }
+    }
+    reader.skip_chars(SYMOP_COLS[7].width as usize);
+    let (v, ok) = reader.read_real(SYMOP_COLS[8].width as usize);
+    if !ok {
+        return None;
+    }
+    s.t = v;
+    Some(())
+}
+
+fn write_symop(s: &crate::payload::SymopRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"SYMOP", &SYMOP_COLS);
+    writer.write_int(i64::from(s.row_num), &SYMOP_COLS[1]);
+    writer.write_int(i64::from(s.serial_num), &SYMOP_COLS[3]);
+    for (value, field) in [
+        (s.s1, &SYMOP_COLS[4]),
+        (s.s2, &SYMOP_COLS[5]),
+        (s.s3, &SYMOP_COLS[6]),
+        (s.t, &SYMOP_COLS[8]),
+    ] {
+        writer.write_real(value, field);
+    }
+}
+
+fn parse_revdat(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(REVDAT_READ_COLS[0].width as usize);
+    let r = payload_mut!(record, Revdat);
+    for (index, field) in [(1usize, 0usize), (2, 1)] {
+        let (v, ok) = reader.read_int(REVDAT_READ_COLS[index].width as usize);
+        if !ok {
+            return None;
+        }
+        if field == 0 {
+            r.modification = v as i32;
+        } else {
+            r.continuation = v as i32;
+        }
+    }
+    if !reader.match_literals(REVDAT_READ_COLS[3].fill, REVDAT_READ_COLS[3].width as usize) {
+        return None;
+    }
+    r.timestamp = reader.read_string(REVDAT_READ_COLS[4].width as usize);
+    if !reader.match_literals(REVDAT_READ_COLS[5].fill, REVDAT_READ_COLS[5].width as usize) {
+        return None;
+    }
+    r.id = reader.read_string(REVDAT_READ_COLS[6].width as usize);
+    if !reader.match_literals(REVDAT_READ_COLS[7].fill, REVDAT_READ_COLS[7].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(REVDAT_READ_COLS[8].width as usize);
+    if !ok {
+        return None;
+    }
+    r.mod_type = v as i32;
+    if !reader.match_literals(REVDAT_READ_COLS[9].fill, REVDAT_READ_COLS[9].width as usize) {
+        return None;
+    }
+    for i in 0..4 {
+        r.record[i] = reader.read_string(REVDAT_READ_COLS[10 + i * 2].width as usize);
+        if i + 1 < 4
+            && !reader.match_literals(
+                REVDAT_READ_COLS[11 + i * 2].fill,
+                REVDAT_READ_COLS[11 + i * 2].width as usize,
+            )
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn write_revdat(r: &crate::payload::RevdatRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"REVDAT ", &REVDAT_WRITE_COLS);
+    writer.write_int(i64::from(r.modification), &REVDAT_WRITE_COLS[1]);
+    writer.write_int(i64::from(r.continuation), &REVDAT_WRITE_COLS[2]);
+    writer.write_string(&r.timestamp, &REVDAT_WRITE_COLS[4]);
+    writer.write_string(&r.id, &REVDAT_WRITE_COLS[6]);
+    writer.write_int(i64::from(r.mod_type), &REVDAT_WRITE_COLS[8]);
+    for i in 0..4 {
+        writer.write_string(&r.record[i], &REVDAT_WRITE_COLS[10 + i]);
+    }
+}
+
+fn parse_seqres(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(SEQRES_COLS[0].width as usize);
+    let s = payload_mut!(record, Seqres);
+    let (v, ok) = reader.read_int(SEQRES_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    s.serial_num = v as i32;
+    if !reader.match_literals(SEQRES_COLS[2].fill, SEQRES_COLS[2].width as usize) {
+        return None;
+    }
+    s.chain_id = read_char(reader, SEQRES_COLS[3].width as usize);
+    if !reader.match_literals(SEQRES_COLS[4].fill, SEQRES_COLS[4].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(SEQRES_COLS[5].width as usize);
+    if !ok {
+        return None;
+    }
+    s.count = v as i32;
+    if !reader.match_literals(SEQRES_COLS[6].fill, SEQRES_COLS[6].width as usize) {
+        return None;
+    }
+    for i in 0..13 {
+        s.names[i] = reader.read_string(SEQRES_COLS[7 + i].width as usize);
+    }
+    Some(())
+}
+
+fn write_seqres(s: &crate::payload::SeqresRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"SEQRES", &SEQRES_COLS);
+    writer.write_int(i64::from(s.serial_num), &SEQRES_COLS[1]);
+    writer.write_char(s.chain_id as u8, &SEQRES_COLS[3]);
+    writer.write_int(i64::from(s.count), &SEQRES_COLS[5]);
+    for i in 0..13 {
+        writer.write_string(&s.names[i], &SEQRES_COLS[7 + i]);
+    }
+}
+
+fn parse_split(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(SPLIT_READ_COLS[0].width as usize);
+    let s = payload_mut!(record, Split);
+    let (v, ok) = reader.read_int(SPLIT_READ_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    s.continuation = v as i32;
+    if !reader.match_literals(SPLIT_READ_COLS[2].fill, SPLIT_READ_COLS[2].width as usize) {
+        return None;
+    }
+    for i in 0..14 {
+        s.id_map[i] = reader.read_string(SPLIT_READ_COLS[3 + i * 2].width as usize);
+        if i + 1 < 14
+            && !reader.match_literals(
+                SPLIT_READ_COLS[4 + i * 2].fill,
+                SPLIT_READ_COLS[4 + i * 2].width as usize,
+            )
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn write_split(s: &crate::payload::SplitRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"SPLIT   ", &SPLIT_WRITE_COLS);
+    writer.write_int(i64::from(s.continuation), &SPLIT_WRITE_COLS[1]);
+    for i in 0..13 {
+        writer.write_string(&s.id_map[i], &SPLIT_WRITE_COLS[3 + i]);
+    }
+    writer.write_string(&s.id_map[13], &SPLIT_WRITE_COLS[16]);
+}
+
+fn parse_obslte_sprsde(reader: &mut ColumnReader, record: &mut Record, sprsde: bool) -> Option<()> {
+    reader.skip_chars(OBSLTE_READ_COLS[0].width as usize);
+    let (continuation, ok) = reader.read_int(OBSLTE_READ_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    if !reader.match_literals(OBSLTE_READ_COLS[2].fill, OBSLTE_READ_COLS[2].width as usize) {
+        return None;
+    }
+    let timestamp = reader.read_string(OBSLTE_READ_COLS[3].width as usize);
+    if !reader.match_literals(OBSLTE_READ_COLS[4].fill, OBSLTE_READ_COLS[4].width as usize) {
+        return None;
+    }
+    let id = reader.read_string(OBSLTE_READ_COLS[5].width as usize);
+    reader.skip_chars(OBSLTE_READ_COLS[6].width as usize);
+    let mut ids: [String; 9] = std::array::from_fn(|_| String::new());
+    for i in 0..9 {
+        ids[i] = reader.read_string(OBSLTE_READ_COLS[7 + i * 2].width as usize);
+        if i + 1 < 9
+            && !reader.match_literals(
+                OBSLTE_READ_COLS[8 + i * 2].fill,
+                OBSLTE_READ_COLS[8 + i * 2].width as usize,
+            )
+        {
+            return None;
+        }
+    }
+    if sprsde {
+        let s = payload_mut!(record, Sprsde);
+        s.continuation = continuation as i32;
+        s.timestamp = timestamp;
+        s.id = id;
+        s.supersede = ids;
+    } else {
+        let o = payload_mut!(record, Obslte);
+        o.continuation = continuation as i32;
+        o.timestamp = timestamp;
+        o.old_id = id;
+        o.id_map = ids;
+    }
+    Some(())
+}
+
+fn write_obslte_sprsde(record: &Record, writer: &mut ColumnWriter, sprsde: bool) {
+    write_family_prefix(
+        writer,
+        if sprsde { b"SPRSDE  " } else { b"OBSLTE  " },
+        &OBSLTE_WRITE_COLS,
+    );
+    if sprsde {
+        let s = payload_ref!(record, Sprsde);
+        writer.write_int(i64::from(s.continuation), &OBSLTE_WRITE_COLS[1]);
+        writer.write_string(&s.timestamp, &OBSLTE_WRITE_COLS[3]);
+        writer.write_string(&s.id, &OBSLTE_WRITE_COLS[5]);
+        for i in 0..8 {
+            writer.write_string(&s.supersede[i], &OBSLTE_WRITE_COLS[6 + i]);
+        }
+        writer.write_string(&s.supersede[8], &OBSLTE_WRITE_COLS[14]);
+    } else {
+        let o = payload_ref!(record, Obslte);
+        writer.write_int(i64::from(o.continuation), &OBSLTE_WRITE_COLS[1]);
+        writer.write_string(&o.timestamp, &OBSLTE_WRITE_COLS[3]);
+        writer.write_string(&o.old_id, &OBSLTE_WRITE_COLS[5]);
+        for i in 0..8 {
+            writer.write_string(&o.id_map[i], &OBSLTE_WRITE_COLS[6 + i]);
+        }
+        writer.write_string(&o.id_map[8], &OBSLTE_WRITE_COLS[14]);
+    }
+}
+
+fn parse_master(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(MASTER_COLS[0].width as usize);
+    let m = payload_mut!(record, Master);
+    let fields = [
+        &mut m.num_remark,
+        &mut m.num_ftnote,
+        &mut m.num_het,
+        &mut m.num_helix,
+        &mut m.num_sheet,
+        &mut m.num_turn,
+        &mut m.num_site,
+        &mut m.num_transform,
+        &mut m.num_coordinate,
+        &mut m.num_ter,
+        &mut m.num_conect,
+        &mut m.num_seqres,
+    ];
+    for (index, field) in fields.into_iter().enumerate() {
+        let (v, ok) = reader.read_int(MASTER_COLS[1 + index].width as usize);
+        if !ok {
+            return None;
+        }
+        *field = v as i32;
+    }
+    Some(())
+}
+
+fn write_master(m: &crate::payload::MasterRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"MASTER    ", &MASTER_COLS);
+    let fields = [
+        m.num_remark,
+        m.num_ftnote,
+        m.num_het,
+        m.num_helix,
+        m.num_sheet,
+        m.num_turn,
+        m.num_site,
+        m.num_transform,
+        m.num_coordinate,
+        m.num_ter,
+        m.num_conect,
+        m.num_seqres,
+    ];
+    for (index, value) in fields.iter().enumerate() {
+        writer.write_int(i64::from(*value), &MASTER_COLS[1 + index]);
+    }
+}
+
+fn parse_aggrgt(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(AGGRGT_COLS[0].width as usize);
+    let a = payload_mut!(record, Aggrgt);
+    let (v, ok) = reader.read_int(AGGRGT_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    a.serial_num = v as i32;
+    if !reader.match_literals(AGGRGT_COLS[2].fill, AGGRGT_COLS[2].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(AGGRGT_COLS[3].width as usize);
+    if !ok {
+        return None;
+    }
+    a.num_components = v as i32;
+    for i in 0..14 {
+        if !reader.match_literals(
+            AGGRGT_COLS[4 + i * 2].fill,
+            AGGRGT_COLS[4 + i * 2].width as usize,
+        ) {
+            return None;
+        }
+        let (v, ok) = reader.read_int(AGGRGT_COLS[5 + i * 2].width as usize);
+        if !ok {
+            return None;
+        }
+        a.cmpont_serial_nums[i] = v as i32;
+    }
+    Some(())
+}
+
+fn write_aggrgt(a: &crate::payload::AggrgtRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"AGGRGT ", &AGGRGT_COLS);
+    writer.write_int(i64::from(a.serial_num), &AGGRGT_COLS[1]);
+    writer.write_int(i64::from(a.num_components), &AGGRGT_COLS[3]);
+    for i in 0..14 {
+        writer.write_int(i64::from(a.cmpont_serial_nums[i]), &AGGRGT_COLS[5 + i * 2]);
+    }
+}
+
+fn parse_trnsfm(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(TRNSFM_COLS[0].width as usize);
+    let t = payload_mut!(record, Trnsfm);
+    let (v, ok) = reader.read_int(TRNSFM_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    t.result_serial_num = v as i32;
+    if !reader.match_literals(TRNSFM_COLS[2].fill, TRNSFM_COLS[2].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(TRNSFM_COLS[3].width as usize);
+    if !ok {
+        return None;
+    }
+    t.apply_serial_num = v as i32;
+    if !reader.match_literals(TRNSFM_COLS[4].fill, TRNSFM_COLS[4].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(TRNSFM_COLS[5].width as usize);
+    if !ok {
+        return None;
+    }
+    t.source_serial_num = v as i32;
+    Some(())
+}
+
+fn write_trnsfm(t: &crate::payload::TrnsfmRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"TRNSFM ", &TRNSFM_COLS);
+    writer.write_int(i64::from(t.result_serial_num), &TRNSFM_COLS[1]);
+    writer.write_int(i64::from(t.apply_serial_num), &TRNSFM_COLS[3]);
+    writer.write_int(i64::from(t.source_serial_num), &TRNSFM_COLS[5]);
+}
+
+fn parse_tvect(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(TVECT_COLS[0].width as usize);
+    let t = payload_mut!(record, Tvect);
+    let (v, ok) = reader.read_int(TVECT_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    t.serial_num = v as i32;
+    for (index, field) in TVECT_COLS[2..5].iter().enumerate() {
+        let (v, ok) = reader.read_real(field.width as usize);
+        if !ok {
+            return None;
+        }
+        match index {
+            0 => t.t1 = v,
+            1 => t.t2 = v,
+            _ => t.t3 = v,
+        }
+    }
+    t.comment = reader.read_string(TVECT_COLS[5].width as usize);
+    Some(())
+}
+
+fn write_tvect(t: &crate::payload::TvectRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"TVECT  ", &TVECT_COLS);
+    writer.write_int(i64::from(t.serial_num), &TVECT_COLS[1]);
+    for (value, field) in [
+        (t.t1, &TVECT_COLS[2]),
+        (t.t2, &TVECT_COLS[3]),
+        (t.t3, &TVECT_COLS[4]),
+    ] {
+        writer.write_real(value, field);
+    }
+    writer.write_string(&t.comment, &TVECT_COLS[5]);
+}
+
+fn parse_het(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(HET_COLS[0].width as usize);
+    let h = payload_mut!(record, Het);
+    h.het_grp.name = reader.read_string(HET_COLS[1].width as usize);
+    if !reader.match_literals(HET_COLS[2].fill, HET_COLS[2].width as usize) {
+        return None;
+    }
+    h.het_grp.chain_id = read_char(reader, HET_COLS[3].width as usize);
+    let (v, ok) = reader.read_int(HET_COLS[4].width as usize);
+    if !ok {
+        return None;
+    }
+    h.het_grp.seq_num = v as i32;
+    h.het_grp.insert_code = read_char(reader, HET_COLS[5].width as usize);
+    if !reader.match_literals(HET_COLS[6].fill, HET_COLS[6].width as usize) {
+        return None;
+    }
+    let (v, ok) = reader.read_int(HET_COLS[7].width as usize);
+    if !ok {
+        return None;
+    }
+    h.num_atoms = v as i32;
+    reader.skip_chars(HET_COLS[8].width as usize);
+    h.text = reader.read_string(HET_COLS[9].width as usize);
+    Some(())
+}
+
+fn write_het(h: &crate::payload::HetRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"HET    ", &HET_COLS);
+    writer.write_string(&h.het_grp.name, &HET_COLS[1]);
+    writer.write_char(h.het_grp.chain_id as u8, &HET_COLS[3]);
+    writer.write_int(i64::from(h.het_grp.seq_num), &HET_COLS[4]);
+    writer.write_char(h.het_grp.insert_code as u8, &HET_COLS[5]);
+    writer.write_int(i64::from(h.num_atoms), &HET_COLS[7]);
+    writer.write_string(&h.text, &HET_COLS[9]);
+}
+
+fn parse_formul(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(FORMUL_COLS[0].width as usize);
+    let f = payload_mut!(record, Formul);
+    let (v, ok) = reader.read_int(FORMUL_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    f.component = v as i32;
+    if !reader.match_literals(FORMUL_COLS[2].fill, FORMUL_COLS[2].width as usize) {
+        return None;
+    }
+    f.het_id = reader.read_string(FORMUL_COLS[3].width as usize);
+    let (v, ok) = reader.read_int(FORMUL_COLS[4].width as usize);
+    if !ok {
+        return None;
+    }
+    f.continuation = v as i32;
+    f.exclude = read_char(reader, FORMUL_COLS[5].width as usize);
+    f.formula = reader.read_string(FORMUL_COLS[6].width as usize);
+    Some(())
+}
+
+fn write_formul(f: &crate::payload::FormulRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"FORMUL  ", &FORMUL_COLS);
+    writer.write_int(i64::from(f.component), &FORMUL_COLS[1]);
+    writer.write_string(&f.het_id, &FORMUL_COLS[3]);
+    writer.write_int(i64::from(f.continuation), &FORMUL_COLS[4]);
+    writer.write_char(f.exclude as u8, &FORMUL_COLS[5]);
+    writer.write_string(&f.formula, &FORMUL_COLS[6]);
+}
+
+fn parse_header(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(HEADER_COLS[0].width as usize);
+    let h = payload_mut!(record, Header);
+    h.classification = reader.read_string(HEADER_COLS[1].width as usize);
+    h.timestamp = reader.read_string(HEADER_COLS[2].width as usize);
+    if !reader.match_literals(HEADER_COLS[3].fill, HEADER_COLS[3].width as usize) {
+        return None;
+    }
+    h.id = reader.read_string(HEADER_COLS[4].width as usize);
+    Some(())
+}
+
+fn write_header(h: &crate::payload::HeaderRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"HEADER    ", &HEADER_WRITE_COLS);
+    writer.write_string(&h.classification, &HEADER_WRITE_COLS[1]);
+    writer.write_string(&h.timestamp, &HEADER_WRITE_COLS[2]);
+    writer.write_string(&h.id, &HEADER_WRITE_COLS[4]);
+}
+
+fn parse_caveat(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(CAVEAT_COLS[0].width as usize);
+    let c = payload_mut!(record, Caveat);
+    let (v, ok) = reader.read_int(CAVEAT_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    c.continuation = v as i32;
+    if !reader.match_literals(CAVEAT_COLS[2].fill, CAVEAT_COLS[2].width as usize) {
+        return None;
+    }
+    c.id = reader.read_string(CAVEAT_COLS[3].width as usize);
+    if !reader.match_literals(CAVEAT_COLS[4].fill, CAVEAT_COLS[4].width as usize) {
+        return None;
+    }
+    c.text = reader.read_string(CAVEAT_COLS[5].width as usize);
+    Some(())
+}
+
+fn write_caveat(c: &crate::payload::CaveatRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"CAVEAT  ", &CAVEAT_COLS);
+    writer.write_int(i64::from(c.continuation), &CAVEAT_COLS[1]);
+    writer.write_string(&c.id, &CAVEAT_COLS[3]);
+    writer.write_string(&c.text, &CAVEAT_COLS[5]);
+}
+
+fn parse_jrnl(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(JRNL_COLS[0].width as usize);
+    let j = payload_mut!(record, Jrnl);
+    j.text = reader.read_string(JRNL_COLS[1].width as usize);
+    Some(())
+}
+
+fn write_jrnl(j: &crate::payload::JrnlRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"JRNL        ", &JRNL_COLS);
+    writer.write_string(&j.text, &JRNL_COLS[1]);
+}
+
+fn parse_agrdes(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(AGRDES_COLS[0].width as usize);
+    let a = payload_mut!(record, Agrdes);
+    let (v, ok) = reader.read_int(AGRDES_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    a.num = v as i32;
+    if !reader.match_literals(AGRDES_COLS[2].fill, AGRDES_COLS[2].width as usize) {
+        return None;
+    }
+    a.text = reader.read_string(AGRDES_COLS[3].width as usize);
+    Some(())
+}
+
+fn write_agrdes(a: &crate::payload::AgrdesRecord, writer: &mut ColumnWriter, kind: RecordType) {
+    // the description family reads identically but writes in two styles:
+    // FTNOTE and REMARK render %3D (zero as blanks) and a left-justified
+    // text; AGRDES, SYMDES, MTXDES, and CMPDES render a plain %3d and a
+    // right-justified 68-column text
+    let blank_zero = matches!(kind, RecordType::Ftnote | RecordType::Remark);
+    let (name, cols): (&[u8], &[ColumnSpec; 4]) = if blank_zero {
+        (
+            match kind {
+                RecordType::Ftnote => b"FTNOTE ",
+                _ => b"REMARK ",
+            },
+            &AGRDES_COLS,
+        )
+    } else {
+        (
+            match kind {
+                RecordType::Symdes => b"SYMDES ",
+                RecordType::Mtxdes => b"MTXDES ",
+                RecordType::Cmpdes => b"CMPDES ",
+                _ => b"AGRDES ",
+            },
+            &AGRDES_PLAIN_WRITE_COLS,
+        )
+    };
+    write_family_prefix(writer, name, cols);
+    writer.write_int(i64::from(a.num), &cols[1]);
+    writer.write_string(&a.text, &cols[3]);
+}
+
+fn parse_anisou(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(ANISOU_COLS[0].width as usize);
+    let a = payload_mut!(record, Anisou);
+    let (v, ok) = reader.read_int(ANISOU_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    a.serial_num = v as i32;
+    if !reader.match_literals(ANISOU_COLS[2].fill, ANISOU_COLS[2].width as usize) {
+        return None;
+    }
+    a.name = reader.read_string(ANISOU_COLS[3].width as usize);
+    a.alt_loc = read_char(reader, ANISOU_COLS[4].width as usize);
+    a.residue.name = reader.read_string(ANISOU_COLS[5].width as usize);
+    a.residue.chain_id = read_char(reader, ANISOU_COLS[6].width as usize);
+    let (v, ok) = reader.read_int(ANISOU_COLS[7].width as usize);
+    if !ok {
+        return None;
+    }
+    a.residue.seq_num = v as i32;
+    a.residue.insert_code = read_char(reader, ANISOU_COLS[8].width as usize);
+    if !reader.match_literals(ANISOU_COLS[9].fill, ANISOU_COLS[9].width as usize) {
+        return None;
+    }
+    for i in 0..6 {
+        let (v, ok) = reader.read_int(ANISOU_COLS[10 + i].width as usize);
+        if !ok {
+            return None;
+        }
+        a.u[i] = v as i32;
+    }
+    Some(())
+}
+
+fn write_anisou(a: &crate::payload::AnisouRecord, writer: &mut ColumnWriter, zero_blank: bool) {
+    let cols: &[ColumnSpec; 16] = if zero_blank {
+        &SIGUIJ_WRITE_COLS
+    } else {
+        &ANISOU_COLS
+    };
+    write_family_prefix(writer, if zero_blank { b"SIGUIJ" } else { b"ANISOU" }, cols);
+    writer.write_int(i64::from(a.serial_num), &cols[1]);
+    writer.write_string(&a.name, &cols[3]);
+    writer.write_char(a.alt_loc as u8, &cols[4]);
+    writer.write_string(&a.residue.name, &cols[5]);
+    writer.write_char(a.residue.chain_id as u8, &cols[6]);
+    writer.write_int(i64::from(a.residue.seq_num), &cols[7]);
+    writer.write_char(a.residue.insert_code as u8, &cols[8]);
+    for i in 0..6 {
+        writer.write_int(i64::from(a.u[i]), &cols[10 + i]);
+    }
+}
+
+fn parse_model(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(MODEL_READ_COLS[0].width as usize);
+    let (v, ok) = reader.read_int(MODEL_READ_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    payload_mut!(record, Model).num = v as i32;
+    Some(())
+}
+
+fn write_model(m: &crate::payload::ModelRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"MODEL    ", &MODEL_WRITE_COLS);
+    writer.write_int(i64::from(m.num), &MODEL_WRITE_COLS[1]);
+}
+
+fn parse_nummdl(reader: &mut ColumnReader, record: &mut Record) -> Option<()> {
+    reader.skip_chars(NUMMDL_COLS[0].width as usize);
+    let (v, ok) = reader.read_int(NUMMDL_COLS[1].width as usize);
+    if !ok {
+        return None;
+    }
+    payload_mut!(record, Nummdl).number = v as i32;
+    Some(())
+}
+
+fn write_nummdl(n: &crate::payload::NummdlRecord, writer: &mut ColumnWriter) {
+    write_family_prefix(writer, b"NUMMDL    ", &NUMMDL_WRITE_COLS);
+    writer.write_int(i64::from(n.number), &NUMMDL_WRITE_COLS[1]);
+}
+
+/// Dispatches one residue-heavy or structural family line to its binder.
+pub(crate) fn parse_family(line: &str, kind: RecordType) -> Option<Record> {
+    let mut reader = ColumnReader::new(line.as_bytes());
+    let mut record = Record::new(kind);
+    let ok = match kind {
+        RecordType::Helix => parse_helix(&mut reader, &mut record),
+        RecordType::Sheet => parse_sheet(&mut reader, &mut record),
+        RecordType::Site => parse_site(&mut reader, &mut record),
+        RecordType::Ssbond => parse_ssbond(&mut reader, &mut record),
+        RecordType::Ter => parse_ter(&mut reader, &mut record),
+        RecordType::Turn => parse_turn(&mut reader, &mut record),
+        RecordType::Cmpont => parse_cmpont(&mut reader, &mut record),
+        RecordType::Conect => parse_conect(&mut reader, &mut record),
+        RecordType::Cryst1 => parse_cryst1(&mut reader, &mut record),
+        RecordType::Mtrix => parse_mtrix(&mut reader, &mut record),
+        RecordType::Origx | RecordType::Scale => {
+            parse_origx_scale(&mut reader, &mut record, kind == RecordType::Scale)
+        }
+        RecordType::Symop => parse_symop(&mut reader, &mut record),
+        RecordType::Revdat => parse_revdat(&mut reader, &mut record),
+        RecordType::Seqres => parse_seqres(&mut reader, &mut record),
+        RecordType::Split => parse_split(&mut reader, &mut record),
+        RecordType::Obslte | RecordType::Sprsde => {
+            parse_obslte_sprsde(&mut reader, &mut record, kind == RecordType::Sprsde)
+        }
+        RecordType::Master => parse_master(&mut reader, &mut record),
+        RecordType::Aggrgt => parse_aggrgt(&mut reader, &mut record),
+        RecordType::Trnsfm => parse_trnsfm(&mut reader, &mut record),
+        RecordType::Tvect => parse_tvect(&mut reader, &mut record),
+        RecordType::Het => parse_het(&mut reader, &mut record),
+        RecordType::Formul => parse_formul(&mut reader, &mut record),
+        RecordType::Header => parse_header(&mut reader, &mut record),
+        RecordType::Caveat => parse_caveat(&mut reader, &mut record),
+        RecordType::Jrnl => parse_jrnl(&mut reader, &mut record),
+        RecordType::Model => parse_model(&mut reader, &mut record),
+        RecordType::Nummdl => parse_nummdl(&mut reader, &mut record),
+        RecordType::Anisou | RecordType::Siguij => parse_anisou(&mut reader, &mut record),
+        RecordType::Ftnote
+        | RecordType::Remark
+        | RecordType::Symdes
+        | RecordType::Mtxdes
+        | RecordType::Cmpdes
+        | RecordType::Agrdes => parse_agrdes(&mut reader, &mut record),
+        // handled by their dedicated paths in Record::parse
+        RecordType::Author
+        | RecordType::Title
+        | RecordType::Compnd
+        | RecordType::Keywds
+        | RecordType::Source
+        | RecordType::Mdltyp
+        | RecordType::Expdta
+        | RecordType::Atom
+        | RecordType::Hetatm
+        | RecordType::Sigatm
+        | RecordType::End
+        | RecordType::Endmdl
+        | RecordType::Unknown => return None,
+        // families whose tables land in later phases
+        _ => return None,
+    };
+    if ok.is_some() { Some(record) } else { None }
+}
+
+#[doc(hidden)]
+pub fn __probe_aggrgt() {
+    for (i, c) in AGGRGT_COLS.iter().enumerate() {
+        eprintln!(
+            "[{i:2}] off={} w={} kind={:?}",
+            c.offset,
+            c.width,
+            match c.kind {
+                ColumnKind::Skip => "Skip",
+                ColumnKind::Literal => "Lit",
+                ColumnKind::Int => "Int",
+                ColumnKind::Real => "Real",
+                ColumnKind::Str => "Str",
+                ColumnKind::Char => "Char",
+            }
+        );
+    }
 }

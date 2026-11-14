@@ -167,9 +167,8 @@ impl Record {
                 }
                 None // the caller falls back to the junk record
             }
-            // Families whose layout tables land in later phases are not
-            // parsed yet.
-            _ => None,
+            // All other families whose tables have landed.
+            _ => crate::record_text::parse_family(line, kind),
         }
     }
 

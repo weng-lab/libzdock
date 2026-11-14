@@ -74,6 +74,24 @@ work log for that effort.
   82-column write-buffer pin, and the real `test/data/ZDATOM/
   mark_sur.pdb` fixtures round-tripping through the shared test data. 41
   tests green, fmt and clippy clean.
+- **R5 — residue-heavy and structural families (complete)**:
+  `record_text.rs` ports the remaining 33 layout tables (HELIX, SHEET,
+  SITE, SSBOND, TER, TURN, CMPONT, CONECT, CRYST1, MTRIX, ORIGX/SCALE,
+  SYMOP, REVDAT's dual tables, SEQRES, SPLIT's dual tables, OBSLTE/
+  SPRSDE's dual tables, MASTER, AGGRGT, TRNSFM, TVECT, HET, FORMUL,
+  HEADER's dual tables, CAVEAT, JRNL, MODEL's asymmetric read/write
+  tables, NUMMDL, the ANISOU/SIGUIJ pair, and the AGRDES family with its
+  two write styles), the residue-group helpers (plain and
+  separator-interrupted forms), a per-family binder and writer, the
+  `parse_family` dispatch, and the `write_into` arms. Golden tests port
+  the 62-line structural fixture table (zero-valued and %D forms
+  included) with re-parse stability, the HEADER spill case, the
+  ANISOU/SIGUIJ zero-emitter split, and the typed-field pins. Porting
+  found the port-side trap the C++ tables hide: AGGRGT, SPLIT-read, and
+  OBSLTE-read arrays step their *indexes* by two (literal, value pairs)
+  while the *column offsets* step by four or five per pair — the first
+  const-block transcription used the index stride for offsets and the
+  fixtures caught it. 45 tests green, fmt and clippy clean.
 
 ## Role of the C++ rewrite
 
