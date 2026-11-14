@@ -8,7 +8,7 @@
 //! as the legacy write formats did.
 
 use crate::columns::{ColumnKind, ColumnReader, ColumnSpec, ColumnWriter};
-use crate::fields::is_cxx_space;
+use crate::fields::{is_cxx_space, parse_fixed_int, parse_fixed_real};
 use crate::payload::{
     AuthorRecord, CompndRecord, ExpdtaRecord, KeywdsRecord, MdltypRecord, RecordPayload,
     SourceRecord, TitleRecord,
@@ -498,8 +498,22 @@ fn write_zdatom_columns(
 pub(crate) fn write_into(
     record: &Record,
     out: &mut [u8; 83],
-    _context: &crate::record::WriteContext,
+    context: &crate::record::WriteContext,
 ) -> usize {
+    if crate::record::is_user_family(record.kind()) {
+        // the USER records render sequentially (version-dependent prefixes,
+        // minimal and fixed-width fields); the layouts stay within the
+        // 80-column record length
+        let text = user_chars(record, context);
+        let length = text.len().min(82);
+        out[..length].copy_from_slice(&text.as_bytes()[..length]);
+        let mut trimmed = length;
+        while trimmed > 1 && is_cxx_space(out[trimmed - 1]) {
+            trimmed -= 1;
+        }
+        out[trimmed] = 0;
+        return trimmed;
+    }
     let length = declared_length(record);
     out[..length].fill(b' ');
     let mut writer = ColumnWriter::new(&mut out[..length]);
@@ -2601,4 +2615,1410 @@ pub fn __probe_aggrgt() {
             }
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// USER records (R6). The PDBRUN layouts are version-dependent (v5 and v6
+// tables); the v5 libc scanf paths use whitespace-delimited tokens instead
+// of fixed columns, with dedicated bounded parsers.
+// ---------------------------------------------------------------------------
+
+const USER_PDBRUN_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 12, ColumnKind::Skip),
+    lit_col(12, 1),
+    int_col(13, 2, false),
+];
+const USER_EYE_POS_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 12, ColumnKind::Skip),
+    lit_col(12, 1),
+    real_col(13, 9, 3),
+    lit_col(22, 1),
+    real_col(23, 9, 3),
+    lit_col(32, 1),
+    real_col(33, 9, 3),
+];
+const USER_WINDOW_COLS: [ColumnSpec; 13] = [
+    ColumnSpec::new(0, 12, ColumnKind::Skip),
+    lit_col(12, 1),
+    real_col(13, 9, 3),
+    lit_col(22, 1),
+    real_col(23, 9, 3),
+    lit_col(32, 1),
+    real_col(33, 9, 3),
+    lit_col(42, 1),
+    real_col(43, 9, 3),
+    lit_col(52, 1),
+    real_col(53, 9, 3),
+    lit_col(62, 1),
+    real_col(63, 9, 3),
+];
+const USER_FOCUS_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 11, ColumnKind::Skip),
+    lit_col(11, 2),
+    real_col(13, 9, 3),
+];
+const USER_VIEWPORT_COLS: [ColumnSpec; 9] = [
+    ColumnSpec::new(0, 14, ColumnKind::Skip),
+    lit_col(14, 1),
+    real_col(15, 9, 3),
+    lit_col(24, 1),
+    real_col(25, 9, 3),
+    lit_col(34, 1),
+    real_col(35, 9, 3),
+    lit_col(44, 1),
+    real_col(45, 9, 3),
+];
+const USER_BG_COLOR_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 13, ColumnKind::Skip),
+    lit_col(13, 1),
+    real_col(14, 5, 3),
+    lit_col(19, 1),
+    real_col(20, 5, 3),
+    lit_col(25, 1),
+    real_col(26, 5, 3),
+];
+const USER_RADIUS_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 12, ColumnKind::Skip),
+    lit_col(12, 1),
+    real_col(13, 7, 3),
+];
+const USER_OBJECT_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 12, ColumnKind::Skip),
+    lit_col(12, 1),
+    int_col(13, 3, false),
+];
+const USER_ANGLE6_COLS: [ColumnSpec; 11] = [
+    ColumnSpec::new(0, 11, ColumnKind::Skip),
+    lit_col(11, 1),
+    int_col(12, 6, false),
+    lit_col(18, 1),
+    int_col(19, 6, false),
+    lit_col(24, 1),
+    int_col(25, 6, false),
+    lit_col(30, 1),
+    int_col(31, 6, false),
+    lit_col(36, 1),
+    real_col(37, 9, 3),
+];
+const USER_ANGLE5_COLS: [ColumnSpec; 13] = [
+    ColumnSpec::new(0, 11, ColumnKind::Skip),
+    lit_col(11, 1),
+    int_col(12, 2, false),
+    lit_col(14, 1),
+    int_col(15, 6, false),
+    lit_col(21, 1),
+    int_col(22, 6, false),
+    lit_col(27, 1),
+    int_col(28, 6, false),
+    lit_col(33, 1),
+    int_col(34, 6, false),
+    lit_col(39, 1),
+    real_col(40, 8, 3),
+];
+const USER_DISTANCE6_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 14, ColumnKind::Skip),
+    lit_col(14, 1),
+    int_col(15, 6, false),
+    lit_col(21, 1),
+    int_col(22, 6, false),
+    lit_col(27, 1),
+    real_col(28, 9, 3),
+];
+const USER_DISTANCE5_COLS: [ColumnSpec; 9] = [
+    ColumnSpec::new(0, 14, ColumnKind::Skip),
+    lit_col(14, 1),
+    int_col(15, 2, false),
+    lit_col(17, 1),
+    int_col(18, 6, false),
+    lit_col(24, 1),
+    int_col(25, 6, false),
+    lit_col(31, 1),
+    real_col(32, 8, 3),
+];
+const USER_FILE6_COLS: [ColumnSpec; 5] = [
+    ColumnSpec::new(0, 10, ColumnKind::Skip),
+    lit_col(10, 1),
+    int_col(11, 4, false),
+    lit_col(15, 1),
+    text_col(16, 56, true, -1),
+];
+const USER_FILE5_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 10, ColumnKind::Skip),
+    lit_col(10, 1),
+    text_col(11, 61, true, -1),
+];
+const USER_MARKNAME6_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 14, ColumnKind::Skip),
+    lit_col(14, 1),
+    text_col(15, 57, true, -1),
+];
+const USER_MARK6_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 10, ColumnKind::Skip),
+    lit_col(10, 1),
+    text_col(11, 57, true, -1),
+];
+const USER_CNAME6_COLS: [ColumnSpec; 9] = [
+    ColumnSpec::new(0, 11, ColumnKind::Skip),
+    lit_col(11, 1),
+    real_col(12, 5, 3),
+    lit_col(17, 1),
+    real_col(18, 5, 3),
+    lit_col(23, 1),
+    real_col(24, 5, 3),
+    lit_col(29, 1),
+    text_col(30, 38, true, -1),
+];
+const USER_CHAIN6_COLS: [ColumnSpec; 5] = [
+    ColumnSpec::new(0, 11, ColumnKind::Skip),
+    lit_col(11, 1),
+    int_col(12, 6, false),
+    lit_col(18, 1),
+    int_col(19, 6, false),
+];
+const USER_GFX_BEGIN6_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 15, ColumnKind::Skip),
+    lit_col(15, 1),
+    text_col(16, 32, true, -1),
+];
+const USER_GFX_COLOR6_COLS: [ColumnSpec; 9] = [
+    ColumnSpec::new(0, 15, ColumnKind::Skip),
+    lit_col(15, 1),
+    real_col(16, 5, 3),
+    lit_col(21, 1),
+    real_col(22, 5, 3),
+    lit_col(27, 1),
+    real_col(28, 5, 3),
+    lit_col(33, 1),
+    text_col(34, 38, true, -1),
+];
+const USER_GFX_POINT6_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 16, ColumnKind::Skip),
+    lit_col(16, 1),
+    real_col(17, 9, 3),
+    lit_col(26, 1),
+    real_col(27, 9, 3),
+    lit_col(36, 1),
+    real_col(37, 9, 3),
+];
+const USER_GFX_TEXT_POS6_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 17, ColumnKind::Skip),
+    lit_col(17, 1),
+    real_col(18, 9, 3),
+    lit_col(27, 1),
+    real_col(28, 9, 3),
+    lit_col(37, 1),
+    real_col(38, 9, 3),
+];
+const USER_GFX_FONT6_COLS: [ColumnSpec; 5] = [
+    ColumnSpec::new(0, 14, ColumnKind::Skip),
+    lit_col(14, 1),
+    int_col(15, 3, false),
+    lit_col(18, 1),
+    text_col(19, 53, true, -1),
+];
+const USER_GFX_LABEL6_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 15, ColumnKind::Skip),
+    lit_col(15, 1),
+    text_col(16, 56, true, -1),
+];
+const USER_GFX_MOVE5_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 14, ColumnKind::Skip),
+    lit_col(14, 1),
+    real_col(15, 9, 3),
+    lit_col(24, 1),
+    real_col(25, 9, 3),
+    lit_col(34, 1),
+    real_col(35, 9, 3),
+];
+const USER_GFX_MARKER5_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 16, ColumnKind::Skip),
+    lit_col(16, 1),
+    real_col(17, 9, 3),
+    lit_col(26, 1),
+    real_col(27, 9, 3),
+    lit_col(36, 1),
+    real_col(37, 9, 3),
+];
+const USER_GFX_POINT5_COLS: [ColumnSpec; 7] = [
+    ColumnSpec::new(0, 15, ColumnKind::Skip),
+    lit_col(15, 1),
+    real_col(16, 9, 3),
+    lit_col(25, 1),
+    real_col(26, 9, 3),
+    lit_col(35, 1),
+    real_col(36, 9, 3),
+];
+const USER_COLS: [ColumnSpec; 3] = [
+    ColumnSpec::new(0, 4, ColumnKind::Skip),
+    text_col(4, 2, false, -1),
+    text_col(6, 66, true, -1),
+];
+
+/// Whitespace-delimited token scanner for the v5 libc paths: bounded by
+/// the destination size (the %38s/%53s bounds).
+fn scan_whitespace_token<'a>(rest: &mut &'a [u8], bound: usize) -> Option<&'a [u8]> {
+    let mut i = 0usize;
+    while i < rest.len() && rest[i] == b' ' {
+        i += 1;
+    }
+    let start = i;
+    while i < rest.len() && rest[i] != b' ' && rest[i] != 0 && rest[i] != b'\n' && i - start < bound
+    {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    let token = &rest[start..i];
+    *rest = &rest[i..];
+    Some(token)
+}
+
+fn trim_cxx_space(mut token: &[u8]) -> &[u8] {
+    while !token.is_empty() && is_cxx_space(token[token.len() - 1]) {
+        token = &token[..token.len() - 1];
+    }
+    token
+}
+
+fn scan_whitespace_real(rest: &mut &[u8]) -> (f64, bool) {
+    let Some(token) = scan_whitespace_token(rest, 32) else {
+        return (0.0, false);
+    };
+    parse_fixed_real(trim_cxx_space(token))
+}
+
+fn scan_whitespace_int(rest: &mut &[u8]) -> (i64, bool) {
+    let Some(token) = scan_whitespace_token(rest, 20) else {
+        return (0, false);
+    };
+    parse_fixed_int(trim_cxx_space(token))
+}
+
+// Fixed-width and minimal field renderers for the USER appends; the
+// minimal forms reproduce the libc %d / %.Nf conversions the v5 write
+// formats use (no width, no padding).
+fn render_fixed_real(value: f64, width: usize, places: usize) -> String {
+    let mut buf = [b' '; 48];
+    let mut writer = ColumnWriter::new(&mut buf);
+    writer.write_real(value, &real_col(0, width as u8, places as u8));
+    String::from_utf8_lossy(&buf[..width]).into_owned()
+}
+
+fn render_fixed_int(value: i64, width: usize, zero_as_blank: bool, left_justify: bool) -> String {
+    let mut buf = [b' '; 48];
+    let mut writer = ColumnWriter::new(&mut buf);
+    let mut spec = int_col(0, width as u8, zero_as_blank);
+    spec.left_justify = left_justify;
+    writer.write_int(value, &spec);
+    String::from_utf8_lossy(&buf[..width]).into_owned()
+}
+
+fn render_minimal_real(value: f64, places: usize) -> String {
+    let rendered = render_fixed_real(value, 24, places);
+    match rendered.find(|c: char| c != ' ') {
+        Some(first) => rendered[first..].to_string(),
+        None => String::new(),
+    }
+}
+
+fn render_minimal_int(value: i64) -> String {
+    let rendered = render_fixed_int(value, 24, false, false);
+    match rendered.find(|c: char| c != ' ') {
+        Some(first) => rendered[first..].to_string(),
+        None => String::new(),
+    }
+}
+
+fn render_fixed_str(text: &str, width: usize, left_justify: bool) -> String {
+    let mut buf = [b' '; 128];
+    let mut writer = ColumnWriter::new(&mut buf);
+    let mut spec = text_col(0, width as u8, left_justify, -1);
+    spec.precision = -1;
+    writer.write_string(text, &spec);
+    String::from_utf8_lossy(&buf[..width]).into_owned()
+}
+
+/// The graphics primitive name for a captured USER GFX BEGIN text,
+/// mirroring the legacy getGfxType matchers (case-insensitive, the wire
+/// spellings with hyphens).
+fn gfx_type_of(text: &str) -> crate::record_type::GfxType {
+    use crate::record_type::GfxType;
+    let bytes = text.as_bytes();
+    let equals = |offset: usize, literal: &[u8]| -> bool {
+        if offset + literal.len() > bytes.len() {
+            return false;
+        }
+        for (i, &l) in literal.iter().enumerate() {
+            let c = bytes[offset + i];
+            if c != l && !(c.is_ascii_lowercase() && c - b'a' + b'A' == l) {
+                return false;
+            }
+        }
+        true
+    };
+    let first = *bytes.first().unwrap_or(&0);
+    let upper = |c: u8| c.to_ascii_uppercase();
+    match first {
+        c if upper(c) == b'L' => {
+            if equals(1, b"INE-LOOP") {
+                return GfxType::LineLoop;
+            }
+            if equals(1, b"INE-STRIP") {
+                return GfxType::LineStrip;
+            }
+            if equals(1, b"INES") {
+                return GfxType::Lines;
+            }
+        }
+        c if upper(c) == b'M' => {
+            if equals(1, b"ARKERS") {
+                return GfxType::Markers;
+            }
+        }
+        c if upper(c) == b'P' => {
+            if equals(1, b"OINTS") {
+                return GfxType::Points;
+            }
+            if equals(1, b"OLYGON") {
+                return GfxType::Polygon;
+            }
+        }
+        c if upper(c) == b'Q' => {
+            if equals(1, b"UAD-STRIP") {
+                return GfxType::QuadStrip;
+            }
+            if equals(1, b"UADS") {
+                return GfxType::Quads;
+            }
+        }
+        c if upper(c) == b'T' => {
+            if equals(1, b"RIANGLE-FAN") {
+                return GfxType::TriangleFan;
+            }
+            if equals(1, b"RIANGLE-STRIP") {
+                return GfxType::TriangleStrip;
+            }
+            if equals(1, b"RIANGLES") {
+                return GfxType::Triangles;
+            }
+        }
+        _ => {}
+    }
+    GfxType::Unknown
+}
+
+/// Reads a fixed-column run of Real fields with their separating literals
+/// (`first`, `stride` in table indexes).
+fn parse_user_fixed_reals(
+    reader: &mut ColumnReader,
+    cols: &[ColumnSpec],
+    first: usize,
+    count: usize,
+    stride: usize,
+    values: &mut [f64],
+) -> bool {
+    for i in 0..count {
+        if i > 0 {
+            let lit = &cols[first + i * stride - 1];
+            if !reader.match_literals(lit.fill, lit.width as usize) {
+                return false;
+            }
+        }
+        let (v, ok) = reader.read_real(cols[first + i * stride].width as usize);
+        if !ok {
+            return false;
+        }
+        values[i] = v;
+    }
+    true
+}
+
+fn parse_user_pdbrun(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_PDBRUN_COLS[0].width as usize);
+    if !reader.match_literals(USER_PDBRUN_COLS[1].fill, USER_PDBRUN_COLS[1].width as usize) {
+        return false;
+    }
+    let (version, ok) = reader.read_int(USER_PDBRUN_COLS[2].width as usize);
+    if !ok {
+        return false;
+    }
+    payload_mut!(record, UserPdbrun).version = version as i32;
+    true
+}
+
+fn parse_user_eye_pos(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_EYE_POS_COLS[0].width as usize);
+    if !reader.match_literals(
+        USER_EYE_POS_COLS[1].fill,
+        USER_EYE_POS_COLS[1].width as usize,
+    ) {
+        return false;
+    }
+    let mut xyz = [0.0f64; 3];
+    if !parse_user_fixed_reals(reader, &USER_EYE_POS_COLS, 2, 3, 2, &mut xyz) {
+        return false;
+    }
+    payload_mut!(record, UserEyePos).xyz = xyz;
+    true
+}
+
+fn parse_user_window(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_WINDOW_COLS[0].width as usize);
+    if !reader.match_literals(USER_WINDOW_COLS[1].fill, USER_WINDOW_COLS[1].width as usize) {
+        return false;
+    }
+    let mut values = [0.0f64; 6];
+    if !parse_user_fixed_reals(reader, &USER_WINDOW_COLS, 2, 6, 2, &mut values) {
+        return false;
+    }
+    let w = payload_mut!(record, UserWindow);
+    [w.left, w.right, w.bottom, w.top, w.hither, w.yon] = values;
+    true
+}
+
+fn parse_user_focus(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_FOCUS_COLS[0].width as usize);
+    if !reader.match_literals(USER_FOCUS_COLS[1].fill, USER_FOCUS_COLS[1].width as usize) {
+        return false;
+    }
+    let (focus, ok) = reader.read_real(USER_FOCUS_COLS[2].width as usize);
+    if !ok {
+        return false;
+    }
+    payload_mut!(record, UserFocus).focus = focus;
+    true
+}
+
+fn parse_user_viewport(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_VIEWPORT_COLS[0].width as usize);
+    if !reader.match_literals(
+        USER_VIEWPORT_COLS[1].fill,
+        USER_VIEWPORT_COLS[1].width as usize,
+    ) {
+        return false;
+    }
+    let mut values = [0.0f64; 4];
+    if !parse_user_fixed_reals(reader, &USER_VIEWPORT_COLS, 2, 4, 2, &mut values) {
+        return false;
+    }
+    let v = payload_mut!(record, UserViewport);
+    [v.xmin, v.xmax, v.ymin, v.ymax] = values;
+    true
+}
+
+fn parse_user_bg_color6(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_BG_COLOR_COLS[0].width as usize);
+    if !reader.match_literals(
+        USER_BG_COLOR_COLS[1].fill,
+        USER_BG_COLOR_COLS[1].width as usize,
+    ) {
+        return false;
+    }
+    let mut rgb = [0.0f64; 3];
+    if !parse_user_fixed_reals(reader, &USER_BG_COLOR_COLS, 2, 3, 2, &mut rgb) {
+        return false;
+    }
+    payload_mut!(record, UserBgColor).rgb = rgb;
+    true
+}
+
+fn parse_user_radius(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_RADIUS_COLS[0].width as usize);
+    if !reader.match_literals(USER_RADIUS_COLS[1].fill, USER_RADIUS_COLS[1].width as usize) {
+        return false;
+    }
+    let (radius, ok) = reader.read_real(USER_RADIUS_COLS[2].width as usize);
+    if !ok {
+        return false;
+    }
+    payload_mut!(record, UserRadius).radius = radius;
+    true
+}
+
+fn parse_user_angle(
+    reader: &mut ColumnReader,
+    record: &mut Record,
+    cols: &[ColumnSpec],
+    v5: bool,
+) -> bool {
+    reader.skip_chars(cols[0].width as usize);
+    if !reader.match_literals(cols[1].fill, cols[1].width as usize) {
+        return false;
+    }
+    let a = payload_mut!(record, UserAngle);
+    let mut base = 2usize;
+    if v5 {
+        let (v, ok) = reader.read_int(cols[2].width as usize);
+        if !ok {
+            return false;
+        }
+        a.which = Some(v as i32);
+        if !reader.match_literals(cols[3].fill, cols[3].width as usize) {
+            return false;
+        }
+        base = 4;
+    }
+    for (index, field) in [(base, 0usize), (base + 2, 1), (base + 4, 2), (base + 6, 3)] {
+        let (v, ok) = reader.read_int(cols[index].width as usize);
+        if !ok {
+            return false;
+        }
+        match field {
+            0 => a.atom0 = v as i32,
+            1 => a.atom1 = v as i32,
+            2 => a.atom2 = v as i32,
+            _ => a.atom3 = v as i32,
+        }
+        if !reader.match_literals(cols[index + 1].fill, cols[index + 1].width as usize) {
+            return false;
+        }
+    }
+    let (angle, ok) = reader.read_real(cols[base + 8].width as usize);
+    if !ok {
+        return false;
+    }
+    a.angle = angle;
+    true
+}
+
+fn parse_user_distance(
+    reader: &mut ColumnReader,
+    record: &mut Record,
+    cols: &[ColumnSpec],
+    v5: bool,
+) -> bool {
+    reader.skip_chars(cols[0].width as usize);
+    if !reader.match_literals(cols[1].fill, cols[1].width as usize) {
+        return false;
+    }
+    let d = payload_mut!(record, UserDistance);
+    let mut base = 2usize;
+    if v5 {
+        let (v, ok) = reader.read_int(cols[2].width as usize);
+        if !ok {
+            return false;
+        }
+        d.which = Some(v as i32);
+        if !reader.match_literals(cols[3].fill, cols[3].width as usize) {
+            return false;
+        }
+        base = 4;
+    }
+    let (v, ok) = reader.read_int(cols[base].width as usize);
+    if !ok {
+        return false;
+    }
+    d.atom0 = v as i32;
+    if !reader.match_literals(cols[base + 1].fill, cols[base + 1].width as usize) {
+        return false;
+    }
+    let (v, ok) = reader.read_int(cols[base + 2].width as usize);
+    if !ok {
+        return false;
+    }
+    d.atom1 = v as i32;
+    if !reader.match_literals(cols[base + 3].fill, cols[base + 3].width as usize) {
+        return false;
+    }
+    let (distance, ok) = reader.read_real(cols[base + 4].width as usize);
+    if !ok {
+        return false;
+    }
+    d.distance = distance;
+    true
+}
+
+fn parse_user_file(
+    reader: &mut ColumnReader,
+    record: &mut Record,
+    cols: &[ColumnSpec],
+    v5: bool,
+) -> bool {
+    reader.skip_chars(cols[0].width as usize);
+    if !reader.match_literals(cols[1].fill, cols[1].width as usize) {
+        return false;
+    }
+    let f = payload_mut!(record, UserFile);
+    if v5 {
+        f.filename = reader.read_string(cols[2].width as usize);
+        return true;
+    }
+    let (model, ok) = reader.read_int(cols[2].width as usize);
+    if !ok {
+        return false;
+    }
+    f.model = Some(model as i32);
+    if !reader.match_literals(cols[3].fill, cols[3].width as usize) {
+        return false;
+    }
+    f.filename = reader.read_string(cols[4].width as usize);
+    true
+}
+
+fn parse_user_markname(
+    reader: &mut ColumnReader,
+    record: &mut Record,
+    cols: &[ColumnSpec],
+) -> bool {
+    reader.skip_chars(cols[0].width as usize);
+    if !reader.match_literals(cols[1].fill, cols[1].width as usize) {
+        return false;
+    }
+    payload_mut!(record, UserMarkname).markname = reader.read_string(cols[2].width as usize);
+    true
+}
+
+fn parse_user_rgb_name(
+    reader: &mut ColumnReader,
+    record: &mut Record,
+    cols: &[ColumnSpec],
+) -> bool {
+    reader.skip_chars(cols[0].width as usize);
+    if !reader.match_literals(cols[1].fill, cols[1].width as usize) {
+        return false;
+    }
+    let mut rgb = [0.0f64; 3];
+    if !parse_user_fixed_reals(reader, cols, 2, 3, 2, &mut rgb) {
+        return false;
+    }
+    if !reader.match_literals(cols[7].fill, cols[7].width as usize) {
+        return false;
+    }
+    let name = reader.read_string(cols[8].width as usize);
+    match record.payload_mut() {
+        RecordPayload::UserCName(c) => {
+            c.rgb = rgb;
+            c.name = name;
+        }
+        RecordPayload::UserColor(c) => {
+            c.rgb = rgb;
+            c.spec = name;
+        }
+        _ => unreachable!("rgb-name record without its payload"),
+    }
+    true
+}
+
+fn parse_user_chain6(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_CHAIN6_COLS[0].width as usize);
+    if !reader.match_literals(USER_CHAIN6_COLS[1].fill, USER_CHAIN6_COLS[1].width as usize) {
+        return false;
+    }
+    let (atom0, ok) = reader.read_int(USER_CHAIN6_COLS[2].width as usize);
+    if !ok {
+        return false;
+    }
+    if !reader.match_literals(USER_CHAIN6_COLS[3].fill, USER_CHAIN6_COLS[3].width as usize) {
+        return false;
+    }
+    let (atom1, ok) = reader.read_int(USER_CHAIN6_COLS[4].width as usize);
+    if !ok {
+        return false;
+    }
+    let c = payload_mut!(record, UserChain);
+    c.atom0 = atom0 as i32;
+    c.atom1 = atom1 as i32;
+    true
+}
+
+fn parse_user_object(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_OBJECT_COLS[0].width as usize);
+    if !reader.match_literals(USER_OBJECT_COLS[1].fill, USER_OBJECT_COLS[1].width as usize) {
+        return false;
+    }
+    let (model, ok) = reader.read_int(USER_OBJECT_COLS[2].width as usize);
+    if !ok {
+        return false;
+    }
+    payload_mut!(record, UserObject).model = model as i32;
+    true
+}
+
+fn parse_user_gfx_begin6(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_GFX_BEGIN6_COLS[0].width as usize);
+    if !reader.match_literals(
+        USER_GFX_BEGIN6_COLS[1].fill,
+        USER_GFX_BEGIN6_COLS[1].width as usize,
+    ) {
+        return false;
+    }
+    let b = payload_mut!(record, UserGfxBegin);
+    b.unknown = reader.read_string(USER_GFX_BEGIN6_COLS[2].width as usize);
+    b.primitive = gfx_type_of(&b.unknown);
+    true
+}
+
+fn parse_user_gfx_color6(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_GFX_COLOR6_COLS[0].width as usize);
+    if !reader.match_literals(
+        USER_GFX_COLOR6_COLS[1].fill,
+        USER_GFX_COLOR6_COLS[1].width as usize,
+    ) {
+        return false;
+    }
+    let mut rgb = [0.0f64; 3];
+    if !parse_user_fixed_reals(reader, &USER_GFX_COLOR6_COLS, 2, 3, 2, &mut rgb) {
+        return false;
+    }
+    if !reader.match_literals(
+        USER_GFX_COLOR6_COLS[7].fill,
+        USER_GFX_COLOR6_COLS[7].width as usize,
+    ) {
+        return false;
+    }
+    let c = payload_mut!(record, UserColor);
+    c.rgb = rgb;
+    c.spec = reader.read_string(USER_GFX_COLOR6_COLS[8].width as usize);
+    true
+}
+
+fn parse_user_gfx_point6(
+    reader: &mut ColumnReader,
+    record: &mut Record,
+    cols: &[ColumnSpec],
+) -> bool {
+    reader.skip_chars(cols[0].width as usize);
+    if !reader.match_literals(cols[1].fill, cols[1].width as usize) {
+        return false;
+    }
+    let mut xyz = [0.0f64; 3];
+    if !parse_user_fixed_reals(reader, cols, 2, 3, 2, &mut xyz) {
+        return false;
+    }
+    payload_mut!(record, UserGfxPoint).xyz = xyz;
+    true
+}
+
+fn parse_user_gfx_font6(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_GFX_FONT6_COLS[0].width as usize);
+    if !reader.match_literals(
+        USER_GFX_FONT6_COLS[1].fill,
+        USER_GFX_FONT6_COLS[1].width as usize,
+    ) {
+        return false;
+    }
+    let (size, ok) = reader.read_int(USER_GFX_FONT6_COLS[2].width as usize);
+    if !ok {
+        return false;
+    }
+    if !reader.match_literals(
+        USER_GFX_FONT6_COLS[3].fill,
+        USER_GFX_FONT6_COLS[3].width as usize,
+    ) {
+        return false;
+    }
+    let f = payload_mut!(record, UserGfxFont);
+    f.size = size as i32;
+    f.name = reader.read_string(USER_GFX_FONT6_COLS[4].width as usize);
+    true
+}
+
+fn parse_user_gfx_label6(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_GFX_LABEL6_COLS[0].width as usize);
+    if !reader.match_literals(
+        USER_GFX_LABEL6_COLS[1].fill,
+        USER_GFX_LABEL6_COLS[1].width as usize,
+    ) {
+        return false;
+    }
+    payload_mut!(record, UserGfxLabel).text =
+        reader.read_string(USER_GFX_LABEL6_COLS[2].width as usize);
+    true
+}
+
+fn parse_user_generic(reader: &mut ColumnReader, record: &mut Record) -> bool {
+    reader.skip_chars(USER_COLS[0].width as usize);
+    let u = payload_mut!(record, User);
+    u.subtype = reader.read_string(USER_COLS[1].width as usize);
+    u.text = reader.read_string(USER_COLS[2].width as usize);
+    true
+}
+
+// The v5 libc USER records parse with whitespace-delimited tokens after
+// their fixed subtype prefix; a matching failure leaves the remaining
+// members at their defaults while the record still parses.
+fn parse_user_bg_color5(line: &str, record: &mut Record) -> bool {
+    let mut rest = line.as_bytes().get(13..).unwrap_or(&[]); // after "USER  BGCOLOR"
+    let mut rgb = [0.0f64; 3];
+    for value in &mut rgb {
+        // matching failure: keep the defaults
+        let (v, ok) = scan_whitespace_real(&mut rest);
+        if !ok {
+            break;
+        }
+        *value = v;
+    }
+    payload_mut!(record, UserBgColor).rgb = rgb;
+    true
+}
+
+fn parse_user_cname5(line: &str, record: &mut Record, gfx: bool) -> bool {
+    // "USER  GFX COLOR" vs "USER  CNAME"/"USER  COLOR"
+    let prefix = if gfx { 15 } else { 11 };
+    let mut rest = line.as_bytes().get(prefix..).unwrap_or(&[]);
+    let name = scan_whitespace_token(&mut rest, 38)
+        .map(String::from_utf8_lossy)
+        .map(|c| c.into_owned())
+        .unwrap_or_default();
+    let mut rgb = [0.0f64; 3];
+    for value in &mut rgb {
+        // matching failure: keep the defaults
+        let (v, ok) = scan_whitespace_real(&mut rest);
+        if !ok {
+            break;
+        }
+        *value = v;
+    }
+    match record.payload_mut() {
+        RecordPayload::UserCName(c) => {
+            c.name = name;
+            c.rgb = rgb;
+        }
+        RecordPayload::UserColor(c) => {
+            c.spec = name;
+            c.rgb = rgb;
+        }
+        _ => unreachable!("cname record without its payload"),
+    }
+    true
+}
+
+fn parse_user_chain5(line: &str, record: &mut Record) -> bool {
+    let mut rest = line.as_bytes().get(11..).unwrap_or(&[]);
+    let c = payload_mut!(record, UserChain);
+    let (atom0, ok) = scan_whitespace_int(&mut rest);
+    if ok {
+        c.atom0 = atom0 as i32;
+    }
+    let (atom1, ok) = scan_whitespace_int(&mut rest);
+    if ok {
+        c.atom1 = atom1 as i32;
+    }
+    true
+}
+
+fn parse_user_gfx_font5(line: &str, record: &mut Record) -> bool {
+    let mut rest = line.as_bytes().get(15..).unwrap_or(&[]);
+    let name = scan_whitespace_token(&mut rest, 53)
+        .map(String::from_utf8_lossy)
+        .map(|c| c.into_owned())
+        .unwrap_or_default();
+    let f = payload_mut!(record, UserGfxFont);
+    f.name = name;
+    let (size, ok) = scan_whitespace_int(&mut rest);
+    if ok {
+        f.size = size as i32;
+    }
+    true
+}
+
+fn parse_user_gfx_label5(line: &str, record: &mut Record) -> bool {
+    let mut rest = line.as_bytes().get(15..).unwrap_or(&[]);
+    let l = payload_mut!(record, UserGfxLabel);
+    let mut xyz = [0.0f64; 3];
+    for value in &mut xyz {
+        let (v, ok) = scan_whitespace_real(&mut rest);
+        if !ok {
+            // matching failure: everything keeps its default
+            return true;
+        }
+        *value = v;
+    }
+    l.xyz = Some(xyz);
+    // the scanset takes the rest of the line verbatim, bounded to 26
+    let mut i = 0usize;
+    while i < rest.len() && rest[i] == b' ' {
+        i += 1;
+    }
+    let mut end = i;
+    while end < rest.len() && rest[end] != b'\n' && end - i < 26 {
+        end += 1;
+    }
+    l.text = String::from_utf8_lossy(&rest[i..end]).into_owned();
+    true
+}
+
+/// Dispatches one USER-family line to its binder under the context's
+/// PDBRUN version; a failed USER record parses with the generic USER
+/// columns, keeping the subtype text (the pinned fallback).
+pub(crate) fn parse_user(
+    line: &str,
+    kind: RecordType,
+    context: &mut crate::record::ParseContext,
+) -> Option<Record> {
+    let v5 = context.pdbrun_version < 6;
+    let mut reader = ColumnReader::new(line.as_bytes());
+    let mut record = Record::new(kind);
+    let ok = match kind {
+        RecordType::User => parse_user_generic(&mut reader, &mut record),
+        RecordType::UserPdbrun => {
+            let ok = parse_user_pdbrun(&mut reader, &mut record);
+            if ok && let RecordPayload::UserPdbrun(p) = record.payload() {
+                context.pdbrun_version = p.version;
+            }
+            ok
+        }
+        RecordType::UserEyePos | RecordType::UserAtPos => {
+            parse_user_eye_pos(&mut reader, &mut record)
+        }
+        RecordType::UserWindow => parse_user_window(&mut reader, &mut record),
+        RecordType::UserFocus => parse_user_focus(&mut reader, &mut record),
+        RecordType::UserViewport => parse_user_viewport(&mut reader, &mut record),
+        RecordType::UserBgColor => {
+            if v5 {
+                parse_user_bg_color5(line, &mut record)
+            } else {
+                parse_user_bg_color6(&mut reader, &mut record)
+            }
+        }
+        RecordType::UserAngle => parse_user_angle(
+            &mut reader,
+            &mut record,
+            if v5 {
+                &USER_ANGLE5_COLS
+            } else {
+                &USER_ANGLE6_COLS
+            },
+            v5,
+        ),
+        RecordType::UserDistance => parse_user_distance(
+            &mut reader,
+            &mut record,
+            if v5 {
+                &USER_DISTANCE5_COLS
+            } else {
+                &USER_DISTANCE6_COLS
+            },
+            v5,
+        ),
+        RecordType::UserFile => parse_user_file(
+            &mut reader,
+            &mut record,
+            if v5 {
+                &USER_FILE5_COLS
+            } else {
+                &USER_FILE6_COLS
+            },
+            v5,
+        ),
+        RecordType::UserMarkname => {
+            if v5 {
+                false // v5 has no MARKNAME reader; it never classifies
+            } else {
+                parse_user_markname(&mut reader, &mut record, &USER_MARKNAME6_COLS)
+            }
+        }
+        RecordType::UserMark => {
+            if v5 {
+                false
+            } else {
+                parse_user_markname(&mut reader, &mut record, &USER_MARK6_COLS)
+            }
+        }
+        RecordType::UserCName | RecordType::UserColor => {
+            if v5 {
+                parse_user_cname5(line, &mut record, false)
+            } else {
+                parse_user_rgb_name(&mut reader, &mut record, &USER_CNAME6_COLS)
+            }
+        }
+        RecordType::UserRadius => parse_user_radius(&mut reader, &mut record),
+        RecordType::UserObject | RecordType::UserEndObj => {
+            if v5 {
+                parse_user_object(&mut reader, &mut record)
+            } else {
+                true // v6 renders the subtype with no fields
+            }
+        }
+        RecordType::UserChain => {
+            if v5 {
+                parse_user_chain5(line, &mut record)
+            } else {
+                parse_user_chain6(&mut reader, &mut record)
+            }
+        }
+        RecordType::UserGfxBegin => {
+            if v5 {
+                false // v5 has no GFX BEGIN reader; it never classifies
+            } else {
+                parse_user_gfx_begin6(&mut reader, &mut record)
+            }
+        }
+        RecordType::UserGfxEnd => true, // v6: the subtype renders with no fields
+        RecordType::UserGfxColor => {
+            if v5 {
+                parse_user_cname5(line, &mut record, true)
+            } else {
+                parse_user_gfx_color6(&mut reader, &mut record)
+            }
+        }
+        RecordType::UserGfxNormal | RecordType::UserGfxVertex => {
+            if v5 {
+                false // v5 has no readers; these never classify
+            } else {
+                parse_user_gfx_point6(&mut reader, &mut record, &USER_GFX_POINT6_COLS)
+            }
+        }
+        RecordType::UserGfxTextPos => {
+            if v5 {
+                false
+            } else {
+                parse_user_gfx_point6(&mut reader, &mut record, &USER_GFX_TEXT_POS6_COLS)
+            }
+        }
+        RecordType::UserGfxFont => {
+            if v5 {
+                parse_user_gfx_font5(line, &mut record)
+            } else {
+                parse_user_gfx_font6(&mut reader, &mut record)
+            }
+        }
+        RecordType::UserGfxLabel => {
+            if v5 {
+                parse_user_gfx_label5(line, &mut record)
+            } else {
+                parse_user_gfx_label6(&mut reader, &mut record)
+            }
+        }
+        RecordType::UserGfxMove
+        | RecordType::UserGfxDraw
+        | RecordType::UserGfxMarker
+        | RecordType::UserGfxPoint => {
+            if v5 {
+                let cols = match kind {
+                    RecordType::UserGfxMove | RecordType::UserGfxDraw => &USER_GFX_MOVE5_COLS,
+                    RecordType::UserGfxMarker => &USER_GFX_MARKER5_COLS,
+                    _ => &USER_GFX_POINT5_COLS,
+                };
+                parse_user_gfx_point6(&mut reader, &mut record, cols)
+            } else {
+                true // v6 has no writers and no readers: fields stay unset
+            }
+        }
+        _ => false,
+    };
+    if ok {
+        return Some(record);
+    }
+    // the pinned fallback: a failed USER record parses with the generic
+    // USER columns, keeping the subtype text
+    let mut reader = ColumnReader::new(line.as_bytes());
+    let mut generic = Record::new(RecordType::User);
+    if parse_user_generic(&mut reader, &mut generic) {
+        return Some(generic);
+    }
+    None
+}
+
+/// The USER record renderer: version-dependent prefixes, fixed-width and
+/// minimal field renders, the count-zero suppressions, the GFX BEGIN
+/// primitive substitution, and the v5 label quoting. Trailing blanks are
+/// trimmed by the caller's convention.
+fn user_chars(record: &Record, context: &crate::record::WriteContext) -> String {
+    let v5 = context.pdbrun_version < 6;
+    let mut out = String::new();
+    let sep = |out: &mut String| out.push(' ');
+    match record.kind() {
+        RecordType::User => {
+            let u = payload_ref!(record, User);
+            out += "USER";
+            out += &render_fixed_str(&u.subtype, 2, true);
+            out += &render_fixed_str(&u.text, 66, true);
+        }
+        RecordType::UserPdbrun => {
+            let p = payload_ref!(record, UserPdbrun);
+            out += "USER  PDBRUN ";
+            out += &render_fixed_int(i64::from(p.version), 2, false, false);
+        }
+        RecordType::UserEyePos => {
+            let e = payload_ref!(record, UserEyePos);
+            out += "USER  EYEPOS ";
+            for i in 0..3 {
+                if i > 0 {
+                    sep(&mut out);
+                }
+                out += &render_fixed_real(e.xyz[i], 9, 3);
+            }
+        }
+        RecordType::UserAtPos => {
+            let e = payload_ref!(record, UserEyePos);
+            out += "USER  ATPOS  ";
+            for i in 0..3 {
+                if i > 0 {
+                    sep(&mut out);
+                }
+                out += &render_fixed_real(e.xyz[i], 9, 3);
+            }
+        }
+        RecordType::UserWindow => {
+            let w = payload_ref!(record, UserWindow);
+            out += "USER  WINDOW ";
+            let values = [w.left, w.right, w.bottom, w.top, w.hither, w.yon];
+            for (i, value) in values.iter().enumerate() {
+                if i > 0 {
+                    sep(&mut out);
+                }
+                out += &render_fixed_real(*value, 9, 3);
+            }
+        }
+        RecordType::UserFocus => {
+            let f = payload_ref!(record, UserFocus);
+            out += if v5 { "USER  FOCUS " } else { "USER  FOCUS  " };
+            out += &render_fixed_real(f.focus, 9, 3);
+        }
+        RecordType::UserViewport => {
+            let v = payload_ref!(record, UserViewport);
+            out += "USER  VIEWPORT ";
+            let values = [v.xmin, v.xmax, v.ymin, v.ymax];
+            for (i, value) in values.iter().enumerate() {
+                if i > 0 {
+                    sep(&mut out);
+                }
+                out += &render_fixed_real(*value, 9, 3);
+            }
+        }
+        RecordType::UserBgColor => {
+            let b = payload_ref!(record, UserBgColor);
+            out += "USER  BGCOLOR ";
+            for i in 0..3 {
+                if i > 0 {
+                    sep(&mut out);
+                }
+                out += &if v5 {
+                    render_minimal_real(b.rgb[i], 3)
+                } else {
+                    render_fixed_real(b.rgb[i], 5, 3)
+                };
+            }
+        }
+        RecordType::UserAngle => {
+            let a = payload_ref!(record, UserAngle);
+            out += "USER  ANGLE ";
+            if v5 {
+                out += &render_fixed_int(i64::from(a.which.unwrap_or(0)), 2, false, false);
+                sep(&mut out);
+            }
+            for atom in [a.atom0, a.atom1, a.atom2, a.atom3] {
+                out += &render_fixed_int(i64::from(atom), 6, false, false);
+                sep(&mut out);
+            }
+            out += &render_fixed_real(a.angle, if v5 { 8 } else { 9 }, 3);
+        }
+        RecordType::UserDistance => {
+            let d = payload_ref!(record, UserDistance);
+            out += "USER  DISTANCE ";
+            if v5 {
+                out += &render_fixed_int(i64::from(d.which.unwrap_or(0)), 2, false, false);
+                sep(&mut out);
+            }
+            for atom in [d.atom0, d.atom1] {
+                out += &render_fixed_int(i64::from(atom), 6, false, false);
+                sep(&mut out);
+            }
+            out += &render_fixed_real(d.distance, if v5 { 8 } else { 9 }, 3);
+        }
+        RecordType::UserFile => {
+            let f = payload_ref!(record, UserFile);
+            out += "USER  FILE ";
+            if v5 {
+                out += &render_fixed_str(&f.filename, 61, true);
+            } else {
+                out += &render_fixed_int(i64::from(f.model.unwrap_or(0)), 4, false, false);
+                sep(&mut out);
+                out += &render_fixed_str(&f.filename, 56, true);
+            }
+        }
+        RecordType::UserMarkname => {
+            if v5 {
+                return String::new(); // the v5 writer cannot emit MARKNAME
+            }
+            let m = payload_ref!(record, UserMarkname);
+            out += "USER  MARKNAME ";
+            out += &render_fixed_str(&m.markname, 57, true);
+        }
+        RecordType::UserMark => {
+            if v5 {
+                return String::new(); // the v5 writer cannot emit MARK
+            }
+            let m = payload_ref!(record, UserMarkname);
+            out += "USER  MARK ";
+            out += &render_fixed_str(&m.markname, 57, true);
+        }
+        RecordType::UserCName => {
+            let c = payload_ref!(record, UserCName);
+            out += "USER  CNAME ";
+            if v5 {
+                // the v5 libc %-.38s is a precision: truncate, never pad
+                out += &c.name.chars().take(38).collect::<String>();
+                for value in c.rgb {
+                    sep(&mut out);
+                    out += &render_minimal_real(value, 3);
+                }
+            } else {
+                for (i, value) in c.rgb.iter().enumerate() {
+                    if i > 0 {
+                        sep(&mut out);
+                    }
+                    out += &render_fixed_real(*value, 5, 3);
+                }
+                sep(&mut out);
+                out += &render_fixed_str(&c.name, 42, true);
+            }
+        }
+        RecordType::UserColor => {
+            let c = payload_ref!(record, UserColor);
+            out += "USER  COLOR ";
+            if v5 {
+                out += &c.spec.chars().take(38).collect::<String>();
+                for value in c.rgb {
+                    sep(&mut out);
+                    out += &render_minimal_real(value, 3);
+                }
+            } else {
+                for (i, value) in c.rgb.iter().enumerate() {
+                    if i > 0 {
+                        sep(&mut out);
+                    }
+                    out += &render_fixed_real(*value, 5, 3);
+                }
+                sep(&mut out);
+                out += &render_fixed_str(&c.spec, 42, true);
+            }
+        }
+        RecordType::UserRadius => {
+            let r = payload_ref!(record, UserRadius);
+            out += "USER  RADIUS ";
+            out += &render_fixed_real(r.radius, 7, 3);
+        }
+        RecordType::UserObject => {
+            if v5 {
+                let o = payload_ref!(record, UserObject);
+                out += "USER  OBJECT ";
+                out += &render_fixed_int(i64::from(o.model), 3, false, false);
+            } else {
+                out += "USER  OBJECT";
+            }
+        }
+        RecordType::UserEndObj => {
+            if v5 {
+                let o = payload_ref!(record, UserObject);
+                out += "USER  ENDOBJ ";
+                out += &render_fixed_int(i64::from(o.model), 3, false, false);
+            } else {
+                out += "USER  ENDOBJ";
+            }
+        }
+        RecordType::UserChain => {
+            let c = payload_ref!(record, UserChain);
+            out += "USER  CHAIN ";
+            if v5 {
+                out += &render_minimal_int(i64::from(c.atom0));
+                sep(&mut out);
+                out += &render_minimal_int(i64::from(c.atom1));
+            } else {
+                out += &render_fixed_int(i64::from(c.atom0), 6, false, false);
+                sep(&mut out);
+                out += &render_fixed_int(i64::from(c.atom1), 6, false, false);
+            }
+        }
+        RecordType::UserGfxBegin => {
+            let b = payload_ref!(record, UserGfxBegin);
+            out += "USER  GFX BEGIN ";
+            let name = match b.primitive {
+                crate::record_type::GfxType::Unknown => b.unknown.clone(),
+                primitive => primitive.to_string(),
+            };
+            out += &render_fixed_str(&name, 32, true);
+        }
+        RecordType::UserGfxEnd => {
+            out += "USER  GFX END";
+        }
+        RecordType::UserGfxColor => {
+            let c = payload_ref!(record, UserColor);
+            out += "USER  GFX COLOR ";
+            if v5 {
+                out += &c.spec.chars().take(38).collect::<String>(); // %-.38s precision
+                for value in c.rgb {
+                    sep(&mut out);
+                    out += &render_minimal_real(value, 3);
+                }
+            } else {
+                for (i, value) in c.rgb.iter().enumerate() {
+                    if i > 0 {
+                        sep(&mut out);
+                    }
+                    out += &render_fixed_real(*value, 5, 3);
+                }
+                sep(&mut out);
+                out += &c.spec; // the legacy v6 write uses a plain %s
+            }
+        }
+        RecordType::UserGfxNormal | RecordType::UserGfxVertex | RecordType::UserGfxTextPos => {
+            let p = payload_ref!(record, UserGfxPoint);
+            out += match record.kind() {
+                RecordType::UserGfxNormal => "USER  GFX NORMAL ",
+                RecordType::UserGfxVertex => "USER  GFX VERTEX ",
+                _ => "USER  GFX TEXTPOS ",
+            };
+            for i in 0..3 {
+                if i > 0 {
+                    sep(&mut out);
+                }
+                out += &render_fixed_real(p.xyz[i], 9, 3);
+            }
+        }
+        RecordType::UserGfxFont => {
+            let f = payload_ref!(record, UserGfxFont);
+            out += "USER  GFX FONT ";
+            if v5 {
+                out += &f.name.chars().take(53).collect::<String>(); // %-.53s precision
+                sep(&mut out);
+                out += &render_minimal_int(i64::from(f.size));
+            } else {
+                out += &render_fixed_int(i64::from(f.size), 3, false, false);
+                sep(&mut out);
+                out += &render_fixed_str(&f.name, 53, true);
+            }
+        }
+        RecordType::UserGfxLabel => {
+            let l = payload_ref!(record, UserGfxLabel);
+            out += "USER  GFX LABEL ";
+            if v5 {
+                let xyz = l.xyz.unwrap_or([0.0; 3]);
+                for value in xyz {
+                    out += &render_fixed_real(value, 9, 3);
+                    sep(&mut out);
+                }
+                out.push('"');
+                out += &l.text.chars().take(24).collect::<String>(); // %-.24s precision
+                out.push('"');
+            } else {
+                out += &render_fixed_str(&l.text, 56, true);
+            }
+        }
+        RecordType::UserGfxMove
+        | RecordType::UserGfxDraw
+        | RecordType::UserGfxMarker
+        | RecordType::UserGfxPoint => {
+            if !v5 {
+                return String::new(); // the v6 writer cannot emit these
+            }
+            let p = payload_ref!(record, UserGfxPoint);
+            out += match record.kind() {
+                RecordType::UserGfxMove => "USER  GFX MOVE ",
+                RecordType::UserGfxDraw => "USER  GFX DRAW ",
+                RecordType::UserGfxMarker => "USER  GFX MARKER ",
+                _ => "USER  GFX POINT ",
+            };
+            for i in 0..3 {
+                if i > 0 {
+                    sep(&mut out);
+                }
+                out += &render_fixed_real(p.xyz[i], 9, 3);
+            }
+        }
+        _ => return String::new(),
+    }
+    out
 }

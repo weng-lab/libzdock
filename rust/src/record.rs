@@ -120,6 +120,13 @@ impl Record {
         if kind == RecordType::Unknown {
             return Some(Self::unknown_from(line));
         }
+        let mut kind = kind;
+        if kind == RecordType::User {
+            kind = classify_user_subtype(
+                line.as_bytes().get(6..).unwrap_or(&[]),
+                context.pdbrun_version,
+            );
+        }
         match kind {
             RecordType::End | RecordType::Endmdl => Some(Self::new(kind)),
             RecordType::Author
@@ -168,7 +175,13 @@ impl Record {
                 None // the caller falls back to the junk record
             }
             // All other families whose tables have landed.
-            _ => crate::record_text::parse_family(line, kind),
+            _ => {
+                if is_user_family(kind) {
+                    crate::record_text::parse_user(line, kind, context)
+                } else {
+                    crate::record_text::parse_family(line, kind)
+                }
+            }
         }
     }
 
@@ -305,6 +318,191 @@ pub(crate) fn classify_line(line: &str) -> RecordType {
         }
     }
     RecordType::Unknown
+}
+
+/// True for the USER family: the plain USER record and every USER_PDBRUN
+/// subtype (the C++ `type_ == USER || type_ >= USER_PDBRUN` check over the
+/// enum order).
+#[must_use]
+pub(crate) fn is_user_family(kind: RecordType) -> bool {
+    kind == RecordType::User || kind >= RecordType::UserPdbrun
+}
+
+/// The USER subtype dispatch for one PDBRUN version, mirroring the legacy
+/// pdbrun5Type/pdbrun6Type matchers over the text after "USER  ": the
+/// first subtype letter selects the group and the remaining characters are
+/// matched case-insensitively against fragments that carry their own
+/// separating blanks.
+#[must_use]
+pub(crate) fn classify_user_subtype(text: &[u8], pdbrun_version: i32) -> RecordType {
+    fn matches(text: &[u8], offset: usize, literal: &[u8]) -> bool {
+        if offset + literal.len() > text.len() {
+            return false;
+        }
+        for (i, &l) in literal.iter().enumerate() {
+            let c = text[offset + i];
+            if c != l && !(c.is_ascii_lowercase() && c - b'a' + b'A' == l) {
+                return false;
+            }
+        }
+        true
+    }
+    let boundary = |offset: usize| {
+        offset >= text.len() || text[offset] == 0 || text[offset] == b'\n' || text[offset] == b' '
+    };
+    if pdbrun_version != 5 && pdbrun_version != 6 {
+        // the legacy default branch recognizes only PDBRUN
+        if matches(text, 1, b"DBRUN ") {
+            return RecordType::UserPdbrun;
+        }
+        return RecordType::User;
+    }
+    let first = *text.first().unwrap_or(&0);
+    let upper = |c: u8| c.to_ascii_uppercase();
+    match first {
+        c if upper(c) == b'A' => {
+            if matches(text, 1, b"NGLE ") {
+                return RecordType::UserAngle;
+            }
+            if matches(text, 1, b"TPOS ") {
+                return RecordType::UserAtPos;
+            }
+        }
+        c if upper(c) == b'B' => {
+            if matches(text, 1, b"GCOLOR ") {
+                return RecordType::UserBgColor;
+            }
+        }
+        c if upper(c) == b'C' => {
+            if matches(text, 1, b"HAIN ") {
+                return RecordType::UserChain;
+            }
+            if matches(text, 1, b"NAME ") {
+                return RecordType::UserCName;
+            }
+            if matches(text, 1, b"OLOR ") {
+                return RecordType::UserColor;
+            }
+        }
+        c if upper(c) == b'D' => {
+            if matches(text, 1, b"ISTANCE ") {
+                return RecordType::UserDistance;
+            }
+        }
+        c if upper(c) == b'E' => {
+            if pdbrun_version == 6 && matches(text, 1, b"NDOBJ") && boundary(6) {
+                return RecordType::UserEndObj;
+            }
+            if pdbrun_version == 5 && matches(text, 1, b"NDOBJ ") {
+                return RecordType::UserEndObj;
+            }
+            if matches(text, 1, b"YEPOS ") {
+                return RecordType::UserEyePos;
+            }
+        }
+        c if upper(c) == b'F' => {
+            if matches(text, 1, b"ILE ") {
+                return RecordType::UserFile;
+            }
+            if matches(text, 1, b"OCUS ") {
+                return RecordType::UserFocus;
+            }
+        }
+        c if upper(c) == b'G' => {
+            if pdbrun_version == 6 {
+                if text.len() < 4
+                    || (text[1] != b'F' && text[1] != b'f')
+                    || text[2] != b'X'
+                    || text[3] != b' '
+                {
+                    return RecordType::User;
+                }
+                return match text[4] {
+                    c if upper(c) == b'B' && matches(text, 5, b"EGIN ") => RecordType::UserGfxBegin,
+                    c if upper(c) == b'C' && matches(text, 5, b"OLOR ") => RecordType::UserGfxColor,
+                    c if upper(c) == b'E' && matches(text, 5, b"ND") && boundary(7) => {
+                        RecordType::UserGfxEnd
+                    }
+                    c if upper(c) == b'F' && matches(text, 5, b"ONT ") => RecordType::UserGfxFont,
+                    c if upper(c) == b'L' && matches(text, 5, b"ABEL ") => RecordType::UserGfxLabel,
+                    c if upper(c) == b'N' && matches(text, 5, b"ORMAL ") => {
+                        RecordType::UserGfxNormal
+                    }
+                    c if upper(c) == b'T' && matches(text, 5, b"EXTPOS ") => {
+                        RecordType::UserGfxTextPos
+                    }
+                    c if upper(c) == b'V' && matches(text, 5, b"ERTEX ") => {
+                        RecordType::UserGfxVertex
+                    }
+                    _ => RecordType::User,
+                };
+            }
+            if !matches(text, 1, b"FX ") {
+                return RecordType::User;
+            }
+            if matches(text, 4, b"COLOR ") {
+                return RecordType::UserGfxColor;
+            }
+            if matches(text, 4, b"DRAW ") {
+                return RecordType::UserGfxDraw;
+            }
+            if matches(text, 4, b"FONT ") {
+                return RecordType::UserGfxFont;
+            }
+            if matches(text, 4, b"LABEL ") {
+                return RecordType::UserGfxLabel;
+            }
+            if matches(text, 4, b"MARKER ") {
+                return RecordType::UserGfxMarker;
+            }
+            if matches(text, 4, b"MOVE ") {
+                return RecordType::UserGfxMove;
+            }
+            if matches(text, 4, b"POINT ") {
+                return RecordType::UserGfxPoint;
+            }
+        }
+        c if upper(c) == b'M' => {
+            if matches(text, 1, b"ARKNAME ") {
+                // the longer name must win
+                return RecordType::UserMarkname;
+            }
+            if matches(text, 1, b"ARK ") {
+                return RecordType::UserMark;
+            }
+        }
+        c if upper(c) == b'O' => {
+            if pdbrun_version == 6 {
+                if matches(text, 1, b"BJECT") && boundary(6) {
+                    return RecordType::UserObject;
+                }
+            } else if matches(text, 1, b"BJECT ") {
+                return RecordType::UserObject;
+            }
+        }
+        c if upper(c) == b'P' => {
+            if matches(text, 1, b"DBRUN ") {
+                return RecordType::UserPdbrun;
+            }
+        }
+        c if upper(c) == b'R' => {
+            if matches(text, 1, b"ADIUS ") {
+                return RecordType::UserRadius;
+            }
+        }
+        c if upper(c) == b'V' => {
+            if matches(text, 1, b"IEWPORT ") {
+                return RecordType::UserViewport;
+            }
+        }
+        c if upper(c) == b'W' => {
+            if matches(text, 1, b"INDOW ") {
+                return RecordType::UserWindow;
+            }
+        }
+        _ => {}
+    }
+    RecordType::User
 }
 
 #[cfg(test)]

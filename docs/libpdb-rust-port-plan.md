@@ -92,6 +92,27 @@ work log for that effort.
   while the *column offsets* step by four or five per pair — the first
   const-block transcription used the index stride for offsets and the
   fixtures caught it. 45 tests green, fmt and clippy clean.
+- **R6 — USER records (complete)**: `record.rs` gains the case-insensitive
+  USER subtype dispatch (`classify_user_subtype`, version-dependent v5/v6
+  matchers with the ENDOBJ/OBJECT boundary rules) and the
+  `is_user_family` check (the C++ `type_ >= USER_PDBRUN` enum-order
+  test); `record_text.rs` ports the 24 USER layout tables, the
+  whitespace-delimited token/number scanners for the v5 libc paths
+  (bounded %38s/%53s tokens, fixed-format numbers per token), the fixed
+  and v5 binders, the minimal/fixed render helpers, `gfx_type_of`, and
+  the sequential `user_chars` renderer with the count-zero suppressions
+  (v5 MARKNAME/MARK and v6 MOVE/DRAW/MARKER/POINT render empty) and the
+  v5 label quoting degeneration. `Record::parse` now updates the
+  caller-owned PDBRUN version from USER PDBRUN and routes USER kinds
+  with the generic-USER fallback. Golden tests port the retired
+  characterization suite's v6 and v5 fixture tables (26 + 30 lines,
+  round-tripping under explicit output contexts), the v5 MARKNAME
+  suppression, the GFX LABEL quote-degeneration cycle, the bounded v5
+  string reads, and the caller-owned version-state contract. Porting
+  note: the retired fixtures pin the legacy writer's spacing — one
+  transcription (EYEPOS's prefix) was corrected against the modern C++
+  renderer, which the fixtures then confirmed byte-for-byte. 51 tests
+  green, fmt and clippy clean.
 
 ## Role of the C++ rewrite
 

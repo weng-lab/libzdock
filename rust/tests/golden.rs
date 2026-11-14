@@ -176,9 +176,9 @@ fn fresh_simple_records_format_from_typed_payloads() {
         Record::new(RecordType::Atom).chars(),
         "ATOM      0              0       0.000   0.000   0.000  0.00  0.00"
     );
-    // families whose write tables land in later phases format as empty;
-    // the USER records' sequential renderer lands with the USER phase
-    assert_eq!(Record::new(RecordType::User).chars(), "");
+    // the generic USER record renders its prefix with blank subtype and
+    // text fields, trimmed
+    assert_eq!(Record::new(RecordType::User).chars(), "USER");
 
     let mut a = Record::new(RecordType::Author);
     if let RecordPayload::Author(payload) = a.payload_mut() {
@@ -938,4 +938,276 @@ fn structural_family_fields_parse_into_the_pinned_typed_values() {
     let c = payload_of!(caveat, Caveat);
     assert_eq!(c.id, "1LYZ");
     assert_eq!(c.text, "SOME WARNING TEXT");
+}
+
+/// The USER fixture tables, ported from the retired characterization suite
+/// (test/pdb_records.cpp at c045df4~1 — the frozen canonical texts the
+/// modern C++ class pinned before the legacy parser's removal).
+mod user_fixtures {
+    pub const V6: [(&str, &str); 26] = [
+        ("USER_PDBRUN", "USER  PDBRUN  6"),
+        ("USER_EYEPOS", "USER  EYEPOS     1.000     2.000     3.000"),
+        ("USER_ATPOS", "USER  ATPOS      4.000     5.000     6.000"),
+        (
+            "USER_WINDOW",
+            "USER  WINDOW     1.000     2.000     3.000     4.000     5.000     6.000",
+        ),
+        ("USER_FOCUS", "USER  FOCUS      1.500"),
+        (
+            "USER_VIEWPORT",
+            "USER  VIEWPORT     1.000     2.000     3.000     4.000",
+        ),
+        ("USER_BGCOLOR", "USER  BGCOLOR 0.100 0.200 0.300"),
+        (
+            "USER_ANGLE",
+            "USER  ANGLE      1      2      3      4   109.500",
+        ),
+        ("USER_DISTANCE", "USER  DISTANCE      1      2     3.500"),
+        ("USER_FILE", "USER  FILE    1 /tmp/foo.pdb"),
+        ("USER_MARKNAME", "USER  MARKNAME MARK1"),
+        ("USER_MARK", "USER  MARK MARK1"),
+        ("USER_CNAME", "USER  CNAME 1.000 0.000 0.000 RED"),
+        ("USER_COLOR", "USER  COLOR 0.000 1.000 0.000 GREEN"),
+        ("USER_RADIUS", "USER  RADIUS   1.250"),
+        ("USER_OBJECT", "USER  OBJECT"),
+        ("USER_ENDOBJ", "USER  ENDOBJ"),
+        ("USER_CHAIN", "USER  CHAIN      1     10"),
+        ("USER_GFX_BEGIN", "USER  GFX BEGIN LINES"),
+        ("USER_GFX_END", "USER  GFX END"),
+        ("USER_GFX_COLOR", "USER  GFX COLOR 1.000 0.000 0.000 RED"),
+        (
+            "USER_GFX_NORMAL",
+            "USER  GFX NORMAL     0.000     0.000     1.000",
+        ),
+        (
+            "USER_GFX_VERTEX",
+            "USER  GFX VERTEX     1.000     2.000     3.000",
+        ),
+        ("USER_GFX_FONT", "USER  GFX FONT  10 Helvetica"),
+        (
+            "USER_GFX_TEXTPOS",
+            "USER  GFX TEXTPOS     1.000     2.000     3.000",
+        ),
+        ("USER_GFX_LABEL", "USER  GFX LABEL LABEL TEXT"),
+    ];
+    pub const V5: [(&str, &str); 30] = [
+        ("USER_PDBRUN", "USER  PDBRUN  5"),
+        ("USER_EYEPOS", "USER  EYEPOS     1.000     2.000     3.000"),
+        ("USER_ATPOS", "USER  ATPOS      4.000     5.000     6.000"),
+        (
+            "USER_WINDOW",
+            "USER  WINDOW     1.000     2.000     3.000     4.000     5.000     6.000",
+        ),
+        ("USER_FOCUS", "USER  FOCUS     1.500"),
+        (
+            "USER_VIEWPORT",
+            "USER  VIEWPORT     1.000     2.000     3.000     4.000",
+        ),
+        ("USER_BGCOLOR", "USER  BGCOLOR 0.100 0.200 0.300"),
+        (
+            "USER_ANGLE",
+            "USER  ANGLE  1      1      2      3      4  109.500",
+        ),
+        ("USER_DISTANCE", "USER  DISTANCE  1      1      2    3.500"),
+        ("USER_FILE", "USER  FILE /tmp/foo.pdb"),
+        ("USER_OBJECT", "USER  OBJECT   1"),
+        ("USER_ENDOBJ", "USER  ENDOBJ   1"),
+        ("USER_CHAIN", "USER  CHAIN 1 10"),
+        ("USER_RADIUS", "USER  RADIUS   1.250"),
+        ("USER_CNAME", "USER  CNAME RED 0.100 0.200 0.300"),
+        ("USER_COLOR", "USER  COLOR RED 1.000 0.000 0.000"),
+        ("USER_GFX_COLOR", "USER  GFX COLOR RED 1.000 0.000 0.000"),
+        ("USER_GFX_FONT", "USER  GFX FONT Helvetica 10"),
+        (
+            "USER_GFX_MOVE",
+            "USER  GFX MOVE     1.000     2.000     3.000",
+        ),
+        (
+            "USER_GFX_DRAW",
+            "USER  GFX DRAW     1.000     2.000     3.000",
+        ),
+        (
+            "USER_GFX_MARKER",
+            "USER  GFX MARKER     1.000     2.000     3.000",
+        ),
+        (
+            "USER_GFX_POINT",
+            "USER  GFX POINT     1.000     2.000     3.000",
+        ),
+        // v5 has no dedicated reader/writer: these parse and format as USER.
+        ("USER", "USER  MARKNAME MARK1"),
+        ("USER", "USER  MARK MARK1"),
+        ("USER", "USER  GFX BEGIN LINES"),
+        ("USER", "USER  GFX END"),
+        ("USER", "USER  GFX NORMAL     0.000     0.000     1.000"),
+        ("USER", "USER  GFX VERTEX     1.000     2.000     3.000"),
+        ("USER", "USER  GFX TEXTPOS     1.000     2.000     3.000"),
+        ("USER", "USER  XX SOMETHING"),
+    ];
+}
+
+/// Invariant: v6 USER records keep their specific kinds and text across a
+/// parse/format cycle under the default PDBRUN input version, and the
+/// parsed fields land in their typed payloads (ported from the retired
+/// test/pdb_records.cpp).
+#[test]
+fn pdbrun6_user_records_round_trip() {
+    for (type_name, line) in user_fixtures::V6 {
+        let mut context = ParseContext::default();
+        let parsed =
+            Record::parse(line, &mut context).unwrap_or_else(|| panic!("no record for {line:?}"));
+        assert_eq!(parsed.kind().to_string(), type_name, "kind for {line:?}");
+        assert_eq!(parsed.chars(), line, "canonical text for {line:?}");
+        // the rendered line re-parses and re-renders stably
+        let mut again = ParseContext::default();
+        let reread = Record::parse(parsed.chars().as_str(), &mut again)
+            .unwrap_or_else(|| panic!("no re-record for {line:?}"));
+        assert_eq!(reread.chars(), parsed.chars(), "stable text for {line:?}");
+    }
+}
+
+/// Invariant: v5 USER records round-trip under v5, and records without a
+/// v5 reader degrade to plain USER records carrying the line remainder
+/// (ported from the retired test/pdb_records.cpp).
+#[test]
+fn pdbrun5_user_records_round_trip() {
+    let write_context = WriteContext { pdbrun_version: 5 };
+    for (type_name, line) in user_fixtures::V5 {
+        let mut context = ParseContext {
+            pdbrun_version: 5,
+            ..Default::default()
+        };
+        let parsed =
+            Record::parse(line, &mut context).unwrap_or_else(|| panic!("no record for {line:?}"));
+        assert_eq!(parsed.kind().to_string(), type_name, "kind for {line:?}");
+        assert_eq!(
+            parsed.chars_with_context(&write_context),
+            line,
+            "canonical text for {line:?}"
+        );
+        // the rendered line re-parses and re-renders stably under v5
+        let mut again = ParseContext {
+            pdbrun_version: 5,
+            ..Default::default()
+        };
+        let reread = Record::parse(
+            parsed.chars_with_context(&write_context).as_str(),
+            &mut again,
+        )
+        .unwrap_or_else(|| panic!("no re-record for {line:?}"));
+        assert_eq!(
+            reread.chars_with_context(&write_context),
+            parsed.chars_with_context(&write_context),
+            "stable text for {line:?}"
+        );
+    }
+}
+
+/// Invariant: USER MARKNAME formats as an empty string under v5 output
+/// (the count-zero suppression; ported from the retired
+/// test/pdb_records.cpp).
+#[test]
+fn v5_formatting_suppresses_records_the_v5_writer_cannot_emit() {
+    let mut record = Record::new(RecordType::UserMarkname);
+    if let RecordPayload::UserMarkname(m) = record.payload_mut() {
+        m.markname = "MARK1".to_string();
+    }
+    let context = WriteContext { pdbrun_version: 5 };
+    assert_eq!(record.chars_with_context(&context), "");
+    // and MARK under v6 keeps its text
+    let mut mark = Record::new(RecordType::UserMark);
+    if let RecordPayload::UserMarkname(m) = mark.payload_mut() {
+        m.markname = "MARK1".to_string();
+    }
+    assert_eq!(mark.chars(), "USER  MARK MARK1");
+}
+
+/// Invariant (pinned legacy quirk): the v5 reader captures the quotes into
+/// the label text and the v5 writer wraps the text in quotes again, so
+/// each parse/format cycle adds one pair of quotes; no stable form exists
+/// (ported from the retired test/pdb_records.cpp).
+#[test]
+fn v5_gfx_label_quoting_degenerates_across_cycles() {
+    let mut context = ParseContext {
+        pdbrun_version: 5,
+        ..Default::default()
+    };
+    let label = Record::parse(
+        "USER  GFX LABEL     1.000     2.000     3.000 \"LABEL TEXT\"",
+        &mut context,
+    )
+    .expect("parses");
+    assert_eq!(label.kind(), RecordType::UserGfxLabel);
+    let l = payload_of!(label, UserGfxLabel);
+    assert_eq!(l.xyz.expect("xyz set")[0], 1.0);
+    assert_eq!(l.text, "\"LABEL TEXT\"");
+    let write_context = WriteContext { pdbrun_version: 5 };
+    assert_eq!(
+        label.chars_with_context(&write_context),
+        "USER  GFX LABEL     1.000     2.000     3.000 \"\"LABEL TEXT\"\""
+    );
+}
+
+/// Invariant: the four v5 libc sscanf paths whose %s conversions had no
+/// width (USER CNAME/COLOR/GFX COLOR name/spec and USER GFX FONT name)
+/// read at most destination-size-minus-one characters, so a long token
+/// cannot run past the record; the numeric conversions that follow no
+/// longer match, and their members keep their defaults (ported from the
+/// retired test/pdb_records.cpp).
+#[test]
+fn v5_libc_string_reads_are_bounded_to_their_destinations() {
+    let token = "A".repeat(200);
+    let cases: [(&str, &str, usize); 4] = [
+        ("USER_CNAME", &format!("USER  CNAME {token}"), 38),
+        ("USER_COLOR", &format!("USER  COLOR {token}"), 38),
+        ("USER_GFX_COLOR", &format!("USER  GFX COLOR {token}"), 38),
+        ("USER_GFX_FONT", &format!("USER  GFX FONT {token}"), 53),
+    ];
+    for (type_name, line, bound) in cases {
+        let mut context = ParseContext {
+            pdbrun_version: 5,
+            ..Default::default()
+        };
+        let parsed = Record::parse(line, &mut context).expect("parses");
+        assert_eq!(parsed.kind().to_string(), type_name, "kind for {type_name}");
+        match parsed.payload() {
+            RecordPayload::UserCName(c) => {
+                assert_eq!(c.name.len(), bound);
+                assert_eq!(c.rgb, [0.0; 3]); // the numeric keeps its default
+            }
+            RecordPayload::UserColor(c) => {
+                assert_eq!(c.spec.len(), bound);
+                assert_eq!(c.rgb, [0.0; 3]);
+            }
+            RecordPayload::UserGfxFont(f) => {
+                assert_eq!(f.name.len(), bound);
+                assert_eq!(f.size, 0);
+            }
+            _ => panic!("unexpected payload for {type_name}"),
+        }
+    }
+}
+
+/// Invariant: parsing USER PDBRUN updates the caller-owned context, so the
+/// records after it parse and render under the declared version, and the
+/// state never leaks between contexts (the C++ ParseContext contract).
+#[test]
+fn pdbrun_version_state_is_caller_owned() {
+    let mut context = ParseContext::default();
+    let parsed = Record::parse("USER  PDBRUN  5", &mut context).expect("parses");
+    assert_eq!(parsed.kind(), RecordType::UserPdbrun);
+    assert_eq!(payload_of!(parsed, UserPdbrun).version, 5);
+    assert_eq!(context.pdbrun_version, 5); // the context followed
+    // a v5 line now classifies and renders under v5 (explicit output
+    // context)
+    let focus = Record::parse("USER  FOCUS     1.500", &mut context).expect("parses");
+    assert_eq!(focus.kind(), RecordType::UserFocus);
+    assert_eq!(
+        focus.chars_with_context(&WriteContext { pdbrun_version: 5 }),
+        "USER  FOCUS     1.500"
+    );
+    // a fresh context stays at v6
+    let mut fresh = ParseContext::default();
+    let focus6 = Record::parse("USER  FOCUS     1.500", &mut fresh).expect("parses");
+    assert_eq!(focus6.chars(), "USER  FOCUS      1.500");
 }

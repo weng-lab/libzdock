@@ -12,7 +12,7 @@ use std::fmt;
 /// Record kinds of the 1992 PDB format, the zlab ZDATOM extension, and the
 /// PDBRUN 5/6 USER scene annotation records, in the same order as the C++
 /// `RecordType` enum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RecordType {
     Unknown,
     Anisou,
