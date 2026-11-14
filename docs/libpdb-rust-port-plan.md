@@ -47,6 +47,20 @@ work log for that effort.
   tables, digit caps, exactness (bit-for-bit vs literals), emitter
   adversarial cases, reader defaults/mismatches, and a write→read
   round-trip over one layout; 21 tests green, fmt and clippy clean.
+- **R3 — simple families (complete)**: `record.rs` ports the `Record`
+  class surface (`kind`/`payload`/`is_atom`/`as_atom`, `parse`,
+  `unknown_from`, `looks_like_coordinate`, `chars`, `write_into`), the
+  caller-owned `ParseContext`/`WriteContext` (version 6 defaults), and the
+  50-key first-four-chars classifier; `record_text.rs` ports the
+  simple-family layout tables, the continuation-text and EXPDTA binders,
+  and the writer with the pinned UNKNOWN junk window, trailing-blank trim
+  (keeping at least one character), and empty render for families without
+  tables; `reader.rs` ports `read_record_line` (323-character getline
+  capacity, one trailing CR strip, failure on overlong and true-EOF
+  reads). `tests/golden.rs` ports the first characterization fixtures:
+  the 20 canonical simple-family lines, the typed field pins, the
+  junk/mismatch fallbacks, fresh-payload rendering, and the bounded
+  write_into sentinel checks. 33 tests green, fmt and clippy clean.
 
 ## Role of the C++ rewrite
 

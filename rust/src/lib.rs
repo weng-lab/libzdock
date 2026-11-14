@@ -14,11 +14,15 @@
 //! The record API lands phase by phase, with the C++ test suite in
 //! `test/record.cpp` as the executable specification; R1 added the record
 //! and payload types, R2 the column-table walk and the shared fixed-format
-//! field parser and emitters.
+//! field parser and emitters, and R3 the simple families' parse and
+//! format paths with their golden tests.
 
 mod columns;
 mod fields;
 mod payload;
+mod reader;
+mod record;
+mod record_text;
 mod record_type;
 
 pub use columns::{ColumnKind, ColumnReader, ColumnSpec, ColumnWriter};
@@ -36,4 +40,6 @@ pub use payload::{
     UserMarknameRecord, UserObjectRecord, UserPdbrunRecord, UserRadiusRecord, UserRecord,
     UserViewportRecord, UserWindowRecord, Zdatom, payload_for,
 };
+pub use reader::read_record_line;
+pub use record::{ParseContext, Record, WriteContext};
 pub use record_type::{GfxType, RecordType};
