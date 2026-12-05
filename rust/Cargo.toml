@@ -13,6 +13,7 @@ repository = "https://github.com/weng-lab/libzdock"
 publish = false
 
 [dependencies]
+nalgebra = "0.35.0"
 
 [lints.rust]
 unsafe_code = "forbid"

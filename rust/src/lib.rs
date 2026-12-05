@@ -18,7 +18,9 @@
 //! format paths with their golden tests.
 //!
 //! Beyond the record layer, [`Zdock`] ports the (M-)ZDOCK output parser
-//! (`zdock::ZDOCK`) and [`Pdb`] the PDB file wrapper (`zdock::PDB`).
+//! (`zdock::ZDOCK`), [`Pdb`] the PDB file wrapper (`zdock::PDB`), and
+//! [`LigandTransform`] / [`MultimerTransform`] the docking transforms (on
+//! nalgebra, re-exported as [`nalgebra`]).
 
 mod columns;
 mod cscan;
@@ -31,11 +33,13 @@ mod reader;
 mod record;
 mod record_text;
 mod record_type;
+mod transform;
 mod zdock;
 
 pub use columns::{ColumnKind, ColumnReader, ColumnSpec, ColumnWriter};
 pub use error::Error;
 pub use fields::{MAX_INT_DIGITS, MAX_REAL_DIGITS, parse_fixed_int, parse_fixed_real};
+pub use nalgebra;
 pub use payload::{
     AggrgtRecord, AgrdesRecord, AnisouRecord, AtomRecord, AuthorRecord, CaveatRecord, CmpontRecord,
     CompndRecord, ConectBond, ConectRecord, Cryst1Record, ExpdtaRecord, FormulRecord, HeaderRecord,
@@ -53,4 +57,7 @@ pub use pdb::{Coord, Matrix, Model, Pdb, RecordCoord};
 pub use reader::read_record_line;
 pub use record::{ParseContext, Record, WriteContext};
 pub use record_type::{GfxType, RecordType};
+pub use transform::{
+    LigandTransform, MultimerTransform, Rigid, apply, boxed_grid_coord, euler_rotation,
+};
 pub use zdock::{Prediction, Structure, Zdock};

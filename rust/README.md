@@ -15,8 +15,13 @@ Beyond the record layer it ports the PDB file wrapper (`Pdb`, from
 `zdock::PDB`) and the (M-)ZDOCK output reader (`Zdock`, from
 `zdock::ZDOCK`), with the same values bit for bit: the C library
 conversions and Eigen's summation order are reproduced, not approximated.
+The docking transforms (`LigandTransform`, `MultimerTransform`, from
+`zdock::TransformLigand` / `TransformMultimer`) use nalgebra and match the
+C++ classes to within rounding (below 1e-12 on protein coordinates) rather
+than bit for bit.
 
-Status: **record layer complete (R0–R7); `Pdb` and `Zdock` ported (P1)** — see
+Status: **record layer complete (R0–R7); `Pdb`, `Zdock` (P1) and the
+transforms (P2) ported** — see
 [`docs/libpdb-rust-port-plan.md`](../docs/libpdb-rust-port-plan.md) for the
 plan, the pinned semantics, and the phase gates. The C++ test suite in
 [`test/record.cpp`](../test/record.cpp) is the executable specification.
@@ -32,8 +37,10 @@ cargo fmt --check
 `cargo test` includes differential fuzz tests: `tests/differential.rs`
 compiles the C++ record parser (`$CXX` or `c++`) and compares both on mutated
 record lines; `tests/differential_zdock.rs` and `tests/differential_pdb.rs`
-do the same for the ZDOCK reader and the PDB wrapper on mutated files (the
-PDB one needs the Eigen submodule, `contrib/eigen`).
+do the same for the ZDOCK reader and the PDB wrapper on mutated files, and
+`tests/differential_transform.rs` compares the transforms within a tolerance
+on every fixture prediction (the PDB and transform ones need the Eigen
+submodule, `contrib/eigen`).
 
 ```bash
 LIBPDB_FUZZ_SEED=7 LIBPDB_FUZZ_LINES=1000000 cargo test --release --test differential

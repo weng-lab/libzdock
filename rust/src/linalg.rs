@@ -1,7 +1,7 @@
 // Copyright (c) 2019-2026 Arjan van der Velde, Weng Lab
 // SPDX-License-Identifier: BSD-2-Clause
 
-//! The Eigen operations the PDB and ZDOCK layers use, in Eigen's exact
+//! The Eigen reduction the PDB wrapper uses (the centroid), in Eigen's exact
 //! floating-point evaluation order, so results match the C++ build bit for
 //! bit. The order is that of the default build (`-O3`, SSE2 on x86-64 or
 //! NEON on arm64: two doubles per packet); a build with wider vectors

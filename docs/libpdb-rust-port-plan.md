@@ -11,7 +11,7 @@ repository-root folder `rust/`, without changing the C++ tree or its
 observable behavior.
 
 Status: **record layer complete (R0–R7), PDB wrapper and ZDOCK reader
-ported (P1)**; this document is the living plan and
+ported (P1), transforms ported (P2)**; this document is the living plan and
 work log for that effort.
 
 ## Progress log
@@ -171,6 +171,23 @@ work log for that effort.
   transforms (`TransformLigand`, `TransformMultimer`, Eigen operation
   order), constraints, then the seven tools.
 
+- **P2 — transforms (2026-12-05)**: `transform.rs` ports `TransformUtil`,
+  `TransformLigand` and `TransformMultimer` (`euler_rotation`,
+  `LigandTransform`, `MultimerTransform`, `CHAINS`) on nalgebra
+  (`Isometry3`, re-exported as `libpdb::nalgebra`). Decision: the
+  transforms match the C++ classes to a tolerance, not bit for bit;
+  reproducing Eigen's operation order (its SSE2 quaternion product,
+  cofactor inverse and per-row dot-product orders, all probed) was
+  possible but not worth hand-written linear algebra. The order and
+  direction in which rotations and translations compose are the C++
+  classes' exactly. `tests/transform.rs` ports the rotation, 2OOB pose
+  and multimer suites; `tests/differential_transform.rs` compares the
+  C++ classes on every fixture prediction (94,294 poses, every M-ZDOCK
+  subunit) and on synthetic files of every format with grid cells
+  outside the box: largest difference 4e-13, tolerance 1e-9. The
+  centroid keeps its exact Eigen-order sum (`linalg.rs`). Next: the
+  constraints, then the seven tools.
+
 ## Role of the C++ rewrite
 
 The C++ modernization (see `libpdbpp-rewrite-plan.md`) is complete and is the
@@ -208,7 +225,7 @@ behavior.
 | Crate        | `libpdb`, library-only, `version = "0.1.0"`                   |
 | Edition      | 2024, toolchain pinned in `rust/rust-toolchain.toml`          |
 | License      | BSD-2-Clause; every file carries the `copyright.txt` header as a `//` comment |
-| Dependencies | none for the library; dev-dependencies only for tests (kept minimal) |
+| Dependencies | nalgebra for the transforms (P2, a decision of 2026-12-05); otherwise none; dev-dependencies only for tests |
 
 Module layout (mirrors the C++ files one-to-one so reviews can diff concepts):
 
