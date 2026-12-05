@@ -7,7 +7,8 @@
 //! fixed-width emitter.
 
 use crate::fields::{
-    POW10, is_cxx_space, render_char, render_int, render_real, render_string, scan_fixed,
+    decode, encode, int_value, is_cxx_space, real_value, render_char, render_int, render_real,
+    render_string, scan_fixed,
 };
 
 /// Column kinds of a record layout. `Skip` columns advance without reading
@@ -153,8 +154,7 @@ impl<'a> ColumnReader<'a> {
             return (0, true);
         }
         let (d, _m, negative, ok) = scan_fixed(field, false);
-        let v = d as i64;
-        (if negative { -v } else { v }, ok)
+        (int_value(d, negative), ok)
     }
 
     /// Reads one Real column (default 0.0); the bool reports a full match.
@@ -172,11 +172,7 @@ impl<'a> ColumnReader<'a> {
             return (0.0, true);
         }
         let (d, m, negative, ok) = scan_fixed(field, true);
-        let mut v = d as f64;
-        if negative {
-            v = -v;
-        }
-        (v / POW10[m as usize], ok)
+        (real_value(d, m, negative), ok)
     }
 
     /// Reads one Str column: trailing blanks stripped.
@@ -188,18 +184,18 @@ impl<'a> ColumnReader<'a> {
         while !field.is_empty() && is_cxx_space(field[field.len() - 1]) {
             field = &field[..field.len() - 1];
         }
-        String::from_utf8_lossy(field).into_owned()
+        decode(field)
     }
 
     /// Reads one Char column: verbatim, space-padded to the width.
     pub fn read_chars(&mut self, width: usize) -> String {
         let mut value = vec![b' '; width];
         if !self.begin_field() {
-            return String::from_utf8_lossy(&value).into_owned();
+            return decode(&value);
         }
         let field = self.slice(width);
         value[..field.len()].copy_from_slice(field);
-        String::from_utf8_lossy(&value).into_owned()
+        decode(&value)
     }
 
     /// Skips one ignored field.
@@ -285,7 +281,7 @@ impl<'a> ColumnWriter<'a> {
     pub fn write_string(&mut self, s: &str, spec: &ColumnSpec) {
         let window = self.field(spec);
         render_string(
-            s.as_bytes(),
+            &encode(s),
             window,
             spec.left_justify,
             spec.fill,

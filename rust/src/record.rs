@@ -5,6 +5,7 @@
 //! field access a typed error instead of a silent union misread. Ported
 //! from `include/Record.hpp` and `src/record/Record.cpp`.
 
+use crate::fields::{decode, encode};
 use crate::payload::{AtomRecord, RecordPayload, UnknownRecord, payload_for};
 use crate::record_type::RecordType;
 
@@ -116,16 +117,15 @@ impl Record {
     /// USER PDBRUN parsing updates the context owned by the caller, never
     /// process-global state.
     pub fn parse(line: &str, context: &mut ParseContext) -> Option<Self> {
+        let bytes = encode(line);
+        let bytes: &[u8] = &bytes;
         let kind = classify_line(line);
         if kind == RecordType::Unknown {
             return Some(Self::unknown_from(line));
         }
         let mut kind = kind;
         if kind == RecordType::User {
-            kind = classify_user_subtype(
-                line.as_bytes().get(6..).unwrap_or(&[]),
-                context.pdbrun_version,
-            );
+            kind = classify_user_subtype(bytes.get(6..).unwrap_or(&[]), context.pdbrun_version);
         }
         match kind {
             RecordType::End | RecordType::Endmdl => Some(Self::new(kind)),
@@ -134,12 +134,12 @@ impl Record {
             | RecordType::Compnd
             | RecordType::Keywds
             | RecordType::Source
-            | RecordType::Mdltyp => crate::record_text::parse_cont_text(line, kind),
-            RecordType::Expdta => crate::record_text::parse_expdta(line),
+            | RecordType::Mdltyp => crate::record_text::parse_cont_text(bytes, kind),
+            RecordType::Expdta => crate::record_text::parse_expdta(bytes),
             RecordType::Atom | RecordType::Hetatm | RecordType::Sigatm => {
                 {
                     // the standard 80-column layout
-                    let mut reader = crate::columns::ColumnReader::new(line.as_bytes());
+                    let mut reader = crate::columns::ColumnReader::new(bytes);
                     let mut record = Self::new(kind);
                     if crate::record_text::parse_atom_columns(&mut reader, &mut record) {
                         return Some(record);
@@ -149,7 +149,7 @@ impl Record {
                     // the ZDATOM fallback: a fresh record, so the failed
                     // standard attempt leaves no partially written fields
                     // behind
-                    let mut reader = crate::columns::ColumnReader::new(line.as_bytes());
+                    let mut reader = crate::columns::ColumnReader::new(bytes);
                     let mut record = Self::new(kind);
                     if crate::record_text::parse_zdatom_columns(&mut reader, &mut record) {
                         return Some(record);
@@ -163,7 +163,7 @@ impl Record {
                     // announces itself as, with the tail fields kept; a
                     // genuine numeric ZDATOM line never reaches this path
                     // because the ZDATOM parse above accepts it
-                    let mut reader = crate::columns::ColumnReader::new(line.as_bytes());
+                    let mut reader = crate::columns::ColumnReader::new(bytes);
                     let mut record = Self::new(kind);
                     if crate::record_text::parse_atom_salvage_columns(&mut reader, &mut record) {
                         return Some(record);
@@ -177,9 +177,9 @@ impl Record {
             // All other families whose tables have landed.
             _ => {
                 if is_user_family(kind) {
-                    crate::record_text::parse_user(line, kind, context)
+                    crate::record_text::parse_user(bytes, kind, context)
                 } else {
-                    crate::record_text::parse_family(line, kind)
+                    crate::record_text::parse_family(bytes, kind)
                 }
             }
         }
@@ -210,13 +210,14 @@ impl Record {
             );
         }
         if let RecordPayload::Unknown(UnknownRecord { junk: stored }) = &mut record.payload {
-            *stored = String::from_utf8_lossy(&junk).into_owned();
+            *stored = decode(&junk);
         }
         record
     }
 
     /// The record text with trailing blanks trimmed, bounded by the
-    /// declared record length; thread-safe by construction. Record
+    /// declared record length; thread-safe by construction. Non-ASCII bytes
+    /// are Latin-1 chars here: write files from [`Record::write_into`]. Record
     /// families whose write tables have not been ported yet format as
     /// empty.
     #[must_use]
@@ -229,7 +230,7 @@ impl Record {
     pub fn chars_with_context(&self, context: &WriteContext) -> String {
         let mut buf = [0u8; 83];
         let length = self.write_into(&mut buf, context);
-        String::from_utf8_lossy(&buf[..length]).into_owned()
+        decode(&buf[..length])
     }
 
     /// Allocation-free formatting into the caller's record buffer (sized
@@ -410,7 +411,7 @@ pub(crate) fn classify_user_subtype(text: &[u8], pdbrun_version: i32) -> RecordT
         }
         c if upper(c) == b'G' => {
             if pdbrun_version == 6 {
-                if text.len() < 4
+                if text.len() < 5
                     || (text[1] != b'F' && text[1] != b'f')
                     || text[2] != b'X'
                     || text[3] != b' '

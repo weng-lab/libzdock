@@ -8,7 +8,7 @@
 //! as the legacy write formats did.
 
 use crate::columns::{ColumnKind, ColumnReader, ColumnSpec, ColumnWriter};
-use crate::fields::{is_cxx_space, parse_fixed_int, parse_fixed_real};
+use crate::fields::{decode, encode, is_cxx_space, parse_fixed_int, parse_fixed_real};
 use crate::payload::{
     AuthorRecord, CompndRecord, ExpdtaRecord, KeywdsRecord, MdltypRecord, RecordPayload,
     SourceRecord, TitleRecord,
@@ -209,8 +209,8 @@ const ZDATOM_COLS: [ColumnSpec; 23] = [
 /// Continuation-plus-text families: one typed int and one string bound to
 /// the payload members directly. The record-name region before the first
 /// column is skipped, its width taken from the first column's offset.
-pub(crate) fn parse_cont_text(line: &str, kind: RecordType) -> Option<Record> {
-    let mut reader = ColumnReader::new(line.as_bytes());
+pub(crate) fn parse_cont_text(line: &[u8], kind: RecordType) -> Option<Record> {
+    let mut reader = ColumnReader::new(line);
     let mut record = Record::new(kind);
     let cols: &[ColumnSpec] = match kind {
         RecordType::Author => &AUTHOR_COLS,
@@ -257,8 +257,8 @@ pub(crate) fn parse_cont_text(line: &str, kind: RecordType) -> Option<Record> {
     Some(record)
 }
 
-pub(crate) fn parse_expdta(line: &str) -> Option<Record> {
-    let mut reader = ColumnReader::new(line.as_bytes());
+pub(crate) fn parse_expdta(line: &[u8]) -> Option<Record> {
+    let mut reader = ColumnReader::new(line);
     let mut record = Record::new(RecordType::Expdta);
     reader.skip_chars(EXPDTA_COLS[0].width as usize);
     let (value, ok) = reader.read_int(EXPDTA_COLS[1].width as usize);
@@ -275,7 +275,7 @@ pub(crate) fn parse_expdta(line: &str) -> Option<Record> {
 
 /// One verbatim character from a Char column (the C++ `readChars(w)[0]`).
 fn read_char(reader: &mut ColumnReader, width: usize) -> char {
-    reader.read_chars(width).as_bytes()[0] as char
+    reader.read_chars(width).chars().next().unwrap_or(' ')
 }
 
 /// The atom head binder shared by the standard, ZDATOM, and salvage
@@ -505,8 +505,9 @@ pub(crate) fn write_into(
         // minimal and fixed-width fields); the layouts stay within the
         // 80-column record length
         let text = user_chars(record, context);
+        let text = encode(&text);
         let length = text.len().min(82);
-        out[..length].copy_from_slice(&text.as_bytes()[..length]);
+        out[..length].copy_from_slice(&text[..length]);
         let mut trimmed = length;
         while trimmed > 1 && is_cxx_space(out[trimmed - 1]) {
             trimmed -= 1;
@@ -520,14 +521,13 @@ pub(crate) fn write_into(
     match record.kind() {
         RecordType::Unknown => {
             let junk = match record.payload() {
-                RecordPayload::Unknown(u) => u.junk.as_bytes(),
+                RecordPayload::Unknown(u) => &u.junk,
                 _ => unreachable!("UNKNOWN record without the unknown payload"),
             };
-            let junk = String::from_utf8_lossy(junk).into_owned();
             writer.write_literal(0, b"UNKNOWN:  ??");
             // the pinned six-column junk window, left-justified at its
             // precision
-            writer.write_string(&junk, &text_col(12, 6, true, 6));
+            writer.write_string(junk, &text_col(12, 6, true, 6));
             writer.write_literal(18, b"??");
         }
         RecordType::End => writer.write_literal(0, b"END"),
@@ -2536,8 +2536,8 @@ fn write_nummdl(n: &crate::payload::NummdlRecord, writer: &mut ColumnWriter) {
 }
 
 /// Dispatches one residue-heavy or structural family line to its binder.
-pub(crate) fn parse_family(line: &str, kind: RecordType) -> Option<Record> {
-    let mut reader = ColumnReader::new(line.as_bytes());
+pub(crate) fn parse_family(line: &[u8], kind: RecordType) -> Option<Record> {
+    let mut reader = ColumnReader::new(line);
     let mut record = Record::new(kind);
     let ok = match kind {
         RecordType::Helix => parse_helix(&mut reader, &mut record),
@@ -2902,7 +2902,7 @@ fn render_fixed_real(value: f64, width: usize, places: usize) -> String {
     let mut buf = [b' '; 48];
     let mut writer = ColumnWriter::new(&mut buf);
     writer.write_real(value, &real_col(0, width as u8, places as u8));
-    String::from_utf8_lossy(&buf[..width]).into_owned()
+    decode(&buf[..width])
 }
 
 fn render_fixed_int(value: i64, width: usize, zero_as_blank: bool, left_justify: bool) -> String {
@@ -2911,7 +2911,7 @@ fn render_fixed_int(value: i64, width: usize, zero_as_blank: bool, left_justify:
     let mut spec = int_col(0, width as u8, zero_as_blank);
     spec.left_justify = left_justify;
     writer.write_int(value, &spec);
-    String::from_utf8_lossy(&buf[..width]).into_owned()
+    decode(&buf[..width])
 }
 
 fn render_minimal_real(value: f64, places: usize) -> String {
@@ -2936,7 +2936,7 @@ fn render_fixed_str(text: &str, width: usize, left_justify: bool) -> String {
     let mut spec = text_col(0, width as u8, left_justify, -1);
     spec.precision = -1;
     writer.write_string(text, &spec);
-    String::from_utf8_lossy(&buf[..width]).into_owned()
+    decode(&buf[..width])
 }
 
 /// The graphics primitive name for a captured USER GFX BEGIN text,
@@ -3438,37 +3438,36 @@ fn parse_user_generic(reader: &mut ColumnReader, record: &mut Record) -> bool {
 // The v5 libc USER records parse with whitespace-delimited tokens after
 // their fixed subtype prefix; a matching failure leaves the remaining
 // members at their defaults while the record still parses.
-fn parse_user_bg_color5(line: &str, record: &mut Record) -> bool {
-    let mut rest = line.as_bytes().get(13..).unwrap_or(&[]); // after "USER  BGCOLOR"
+fn parse_user_bg_color5(line: &[u8], record: &mut Record) -> bool {
+    let mut rest = line.get(13..).unwrap_or(&[]); // after "USER  BGCOLOR"
     let mut rgb = [0.0f64; 3];
     for value in &mut rgb {
-        // matching failure: keep the defaults
+        // a rejected token keeps its prefix value and ends the scan
         let (v, ok) = scan_whitespace_real(&mut rest);
+        *value = v;
         if !ok {
             break;
         }
-        *value = v;
     }
     payload_mut!(record, UserBgColor).rgb = rgb;
     true
 }
 
-fn parse_user_cname5(line: &str, record: &mut Record, gfx: bool) -> bool {
+fn parse_user_cname5(line: &[u8], record: &mut Record, gfx: bool) -> bool {
     // "USER  GFX COLOR" vs "USER  CNAME"/"USER  COLOR"
     let prefix = if gfx { 15 } else { 11 };
-    let mut rest = line.as_bytes().get(prefix..).unwrap_or(&[]);
+    let mut rest = line.get(prefix..).unwrap_or(&[]);
     let name = scan_whitespace_token(&mut rest, 38)
-        .map(String::from_utf8_lossy)
-        .map(|c| c.into_owned())
+        .map(decode)
         .unwrap_or_default();
     let mut rgb = [0.0f64; 3];
     for value in &mut rgb {
-        // matching failure: keep the defaults
+        // a rejected token keeps its prefix value and ends the scan
         let (v, ok) = scan_whitespace_real(&mut rest);
+        *value = v;
         if !ok {
             break;
         }
-        *value = v;
     }
     match record.payload_mut() {
         RecordPayload::UserCName(c) => {
@@ -3484,8 +3483,8 @@ fn parse_user_cname5(line: &str, record: &mut Record, gfx: bool) -> bool {
     true
 }
 
-fn parse_user_chain5(line: &str, record: &mut Record) -> bool {
-    let mut rest = line.as_bytes().get(11..).unwrap_or(&[]);
+fn parse_user_chain5(line: &[u8], record: &mut Record) -> bool {
+    let mut rest = line.get(11..).unwrap_or(&[]);
     let c = payload_mut!(record, UserChain);
     let (atom0, ok) = scan_whitespace_int(&mut rest);
     if ok {
@@ -3498,11 +3497,10 @@ fn parse_user_chain5(line: &str, record: &mut Record) -> bool {
     true
 }
 
-fn parse_user_gfx_font5(line: &str, record: &mut Record) -> bool {
-    let mut rest = line.as_bytes().get(15..).unwrap_or(&[]);
+fn parse_user_gfx_font5(line: &[u8], record: &mut Record) -> bool {
+    let mut rest = line.get(15..).unwrap_or(&[]);
     let name = scan_whitespace_token(&mut rest, 53)
-        .map(String::from_utf8_lossy)
-        .map(|c| c.into_owned())
+        .map(decode)
         .unwrap_or_default();
     let f = payload_mut!(record, UserGfxFont);
     f.name = name;
@@ -3513,8 +3511,8 @@ fn parse_user_gfx_font5(line: &str, record: &mut Record) -> bool {
     true
 }
 
-fn parse_user_gfx_label5(line: &str, record: &mut Record) -> bool {
-    let mut rest = line.as_bytes().get(15..).unwrap_or(&[]);
+fn parse_user_gfx_label5(line: &[u8], record: &mut Record) -> bool {
+    let mut rest = line.get(15..).unwrap_or(&[]);
     let l = payload_mut!(record, UserGfxLabel);
     let mut xyz = [0.0f64; 3];
     for value in &mut xyz {
@@ -3535,7 +3533,7 @@ fn parse_user_gfx_label5(line: &str, record: &mut Record) -> bool {
     while end < rest.len() && rest[end] != b'\n' && end - i < 26 {
         end += 1;
     }
-    l.text = String::from_utf8_lossy(&rest[i..end]).into_owned();
+    l.text = decode(&rest[i..end]);
     true
 }
 
@@ -3543,12 +3541,12 @@ fn parse_user_gfx_label5(line: &str, record: &mut Record) -> bool {
 /// PDBRUN version; a failed USER record parses with the generic USER
 /// columns, keeping the subtype text (the pinned fallback).
 pub(crate) fn parse_user(
-    line: &str,
+    line: &[u8],
     kind: RecordType,
     context: &mut crate::record::ParseContext,
 ) -> Option<Record> {
     let v5 = context.pdbrun_version < 6;
-    let mut reader = ColumnReader::new(line.as_bytes());
+    let mut reader = ColumnReader::new(line);
     let mut record = Record::new(kind);
     let ok = match kind {
         RecordType::User => parse_user_generic(&mut reader, &mut record),
@@ -3703,7 +3701,7 @@ pub(crate) fn parse_user(
     }
     // the pinned fallback: a failed USER record parses with the generic
     // USER columns, keeping the subtype text
-    let mut reader = ColumnReader::new(line.as_bytes());
+    let mut reader = ColumnReader::new(line);
     let mut generic = Record::new(RecordType::User);
     if parse_user_generic(&mut reader, &mut generic) {
         return Some(generic);

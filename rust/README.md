@@ -24,6 +24,14 @@ cargo clippy -- -D warnings
 cargo fmt --check
 ```
 
+`cargo test` includes a differential fuzz test (`tests/differential.rs`): it
+compiles the C++ parser (`$CXX` or `c++`) and compares both on mutated record
+lines.
+
+```bash
+LIBPDB_FUZZ_SEED=7 LIBPDB_FUZZ_LINES=1000000 cargo test --release --test differential
+```
+
 The crate is development-only for now: it is not wired into the GNU make
 build, CI, or any release flow (mirroring `python/` as an independent
 uv-managed project).

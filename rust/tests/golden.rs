@@ -1243,8 +1243,11 @@ fn shared_fixture_corpus_round_trips() {
             pdbrun_version: context.pdbrun_version,
             ..Default::default()
         };
-        let reread = Record::parse(parsed.chars_with_context(&write_context).as_str(), &mut again)
-            .unwrap_or_else(|| panic!("no re-record for {line:?}"));
+        let reread = Record::parse(
+            parsed.chars_with_context(&write_context).as_str(),
+            &mut again,
+        )
+        .unwrap_or_else(|| panic!("no re-record for {line:?}"));
         assert_eq!(
             reread.chars_with_context(&write_context),
             line,

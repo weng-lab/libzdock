@@ -6,6 +6,7 @@
 //! strip exactly one trailing CR, and fail the read for lines that do not
 //! fit (production read loops stop at that point).
 
+use crate::fields::decode;
 use std::io::BufRead;
 
 /// The getline capacity: the retired upstream reader read into a
@@ -13,7 +14,8 @@ use std::io::BufRead;
 /// the terminator.
 const GETLINE_CAPACITY: usize = 4 * 81;
 
-/// Reads one record line into `line`; returns false when the stream failed
+/// Reads one record line into `line` as Latin-1 (one char per byte, so the
+/// columns hold whatever the file's encoding); returns false when the stream failed
 /// or the line does not fit the buffer. A failed read leaves the caller's
 /// loop to stop, as the C++ stream failure does.
 pub fn read_record_line<R: BufRead>(input: &mut R, line: &mut String) -> bool {
@@ -30,11 +32,15 @@ pub fn read_record_line<R: BufRead>(input: &mut R, line: &mut String) -> bool {
     if buf.len() > GETLINE_CAPACITY - 1 {
         return false; // the line does not fit the 4x81 buffer: the read fails
     }
+    // the C++ reader takes the buffer as a C string: a NUL ends the line
+    if let Some(end) = buf.iter().position(|&b| b == 0) {
+        buf.truncate(end);
+    }
     // strip exactly one trailing CR (the pinned CRLF input fix)
     if buf.last() == Some(&b'\r') {
         buf.pop();
     }
-    line.push_str(&String::from_utf8_lossy(&buf));
+    line.push_str(&decode(&buf));
     true
 }
 

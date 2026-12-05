@@ -5,6 +5,8 @@
 //! emitters, ported from `src/record/Columns.cpp` (`scanFixed`, the
 //! `parseFixed*` functions, and the `ColumnWriter` renderers).
 
+use std::borrow::Cow;
+
 /// The largest total digit count the fixed-format parser accepts in a Real
 /// column. Every layout table keeps its Real fields within this bound: the
 /// exact decimal `D / 10^m` with `D < 10^10` and `m <= 10` is exactly
@@ -27,6 +29,29 @@ pub(crate) const POW10: [f64; MAX_REAL_DIGITS + 1] =
 /// and Rust's `is_ascii_whitespace` differs by excluding vertical tab.
 pub(crate) fn is_cxx_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
+}
+
+/// Record text is bytes: one byte is one column, whatever its encoding. It
+/// is held in `String`s as Latin-1 (byte N is char N), so no byte is lost or
+/// widened; [`encode`] is the exact inverse.
+pub(crate) fn decode(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+/// The bytes of a record text. Chars beyond Latin-1, which no decoded line
+/// holds, keep their UTF-8 bytes.
+pub(crate) fn encode(text: &str) -> Cow<'_, [u8]> {
+    if text.is_ascii() {
+        return Cow::Borrowed(text.as_bytes());
+    }
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match u8::try_from(c) {
+            Ok(b) => out.push(b),
+            Err(_) => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// The supported fixed-format grammar (everything else is rejected, never
@@ -72,8 +97,11 @@ pub(crate) fn scan_fixed(field: &[u8], keep_point: bool) -> (u64, i32, bool, boo
     if keep_point && i < n && field[i] == b'.' {
         i += 1;
         while i < n && field[i].is_ascii_digit() {
-            d = d.wrapping_mul(10).wrapping_add(u64::from(field[i] - b'0'));
-            m += 1;
+            if total < MAX_INT_DIGITS as i32 {
+                // later digits cannot change the value
+                d = d.wrapping_mul(10).wrapping_add(u64::from(field[i] - b'0'));
+                m += 1;
+            }
             total += 1;
             any_digit = true;
             i += 1;
@@ -92,14 +120,34 @@ pub(crate) fn scan_fixed(field: &[u8], keep_point: bool) -> (u64, i32, bool, boo
     (d, m, negative, ok)
 }
 
+/// The signed value of a scanned Int; the digits may have wrapped.
+pub(crate) fn int_value(digits: u64, negative: bool) -> i64 {
+    let v = digits as i64;
+    if negative { v.wrapping_neg() } else { v }
+}
+
+/// The value of a scanned Real. Accepted fields divide once, by an exact
+/// power of ten; only a rejected field can have more fraction digits.
+pub(crate) fn real_value(digits: u64, fraction: i32, negative: bool) -> f64 {
+    let mut v = digits as f64;
+    if negative {
+        v = -v;
+    }
+    let mut fraction = fraction as usize;
+    while fraction > MAX_REAL_DIGITS {
+        v /= POW10[MAX_REAL_DIGITS];
+        fraction -= MAX_REAL_DIGITS;
+    }
+    v / POW10[fraction]
+}
+
 /// Parses one Int column with the shared fixed-format grammar; returns the
 /// value (the stored prefix on rejection) and whether the whole field
 /// matched.
 #[must_use]
 pub fn parse_fixed_int(field: &[u8]) -> (i64, bool) {
     let (d, _m, negative, ok) = scan_fixed(field, false);
-    let v = d as i64;
-    (if negative { -v } else { v }, ok)
+    (int_value(d, negative), ok)
 }
 
 /// Parses one Real column with the shared fixed-format grammar; returns
@@ -108,11 +156,7 @@ pub fn parse_fixed_int(field: &[u8]) -> (i64, bool) {
 #[must_use]
 pub fn parse_fixed_real(field: &[u8]) -> (f64, bool) {
     let (d, m, negative, ok) = scan_fixed(field, true);
-    let mut v = d as f64;
-    if negative {
-        v = -v;
-    }
-    (v / POW10[m as usize], ok)
+    (real_value(d, m, negative), ok)
 }
 
 /// The pinned integer emitter: right or left justification within the
@@ -195,9 +239,8 @@ pub(crate) fn render_int(
 /// The pinned fixed-point emitter, reproducing the legacy rounding
 /// ((value + 0.5) truncated at the scaled integer), the `'*'`, and the
 /// sign placement conventions of the legacy `%<w>.<p>f` writer exactly.
-/// The C++ `static_cast<int>` of the scaled value is undefined behavior
-/// for values outside `int` range; this port saturates instead, a
-/// documented deviation only reachable for values no layout table admits.
+/// NaN, infinity, and values past the exact integer range of a double have
+/// no fixed-point text and render as `'*'`.
 pub(crate) fn render_real(
     value: f64,
     window: &mut [u8],
@@ -214,12 +257,12 @@ pub(crate) fn render_real(
     for _ in 0..places {
         value *= 10.0;
     }
-    let mut intval = (value + 0.5) as i32;
-
-    if places + usize::from(places == 0) + 1 > width {
+    let needed = places + if places == 0 { 1 } else { 2 };
+    if value.is_nan() || value >= 1e15 || needed > width {
         window.fill(b'*');
         return;
     }
+    let mut intval = (value + 0.5) as i64;
 
     let mut place: isize = width as isize - 1;
     for _ in 0..places {
