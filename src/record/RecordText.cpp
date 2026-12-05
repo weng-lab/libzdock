@@ -79,7 +79,7 @@ RecordType classifyUserSubtype(std::string_view text, int pdbrunVersion) {
     for (std::size_t i = 0; i < len; ++i) {
       const char c = text[offset + i];
       const char l = literal[i];
-      if (c != l && (c < 'a' || c > 'z' || c - 'a' + 'A') != l)
+      if (c != l && (c < 'a' || c > 'z' || c - 'a' + 'A' != l))
         return false;
     }
     return true;
@@ -140,7 +140,7 @@ RecordType classifyUserSubtype(std::string_view text, int pdbrunVersion) {
   case 'G':
   case 'g':
     if (pdbrunVersion == 6) {
-      if (text.size() < 4 || (text[1] != 'F' && text[1] != 'f') ||
+      if (text.size() < 5 || (text[1] != 'F' && text[1] != 'f') ||
           text[2] != 'X' || text[3] != ' ')
         break;
       switch (text[4]) {
@@ -2521,7 +2521,7 @@ GfxType gfxTypeOf(std::string_view text) {
     for (std::size_t i = 0; i < len; ++i) {
       const char c = text[offset + i];
       const char l = literal[i];
-      if (c != l && (c < 'a' || c > 'z' || c - 'a' + 'A') != l)
+      if (c != l && (c < 'a' || c > 'z' || c - 'a' + 'A' != l))
         return false;
     }
     return true;

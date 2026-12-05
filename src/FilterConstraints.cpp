@@ -20,7 +20,9 @@ FilterConstraints::FilterConstraints(const std::string &zdockoutput,
       confn_(constraints) {
   // receptor file name
   if ("" == receptorpdb) {
-    recfn_ = Utils::copath(zdockoutput, zdock_.receptor().filename);
+    recfn_ = Utils::copath(zdockoutput, zdock_.ismzdock()
+                                            ? zdock_.structure().filename
+                                            : zdock_.receptor().filename);
   } else {
     recfn_ = receptorpdb;
   }
@@ -84,7 +86,7 @@ void FilterConstraints::filterMZDOCKConstraints_() {
     // compare poses p0 and p2 to pose p1 ("middle" structure)
     FilterConstraints::Matrix p0 = txm_.txMultimer(s0.matrix(), p, 0);
     FilterConstraints::Matrix p1 = txm_.txMultimer(s1.matrix(), p, 1);
-    FilterConstraints::Matrix p2 = txm_.txMultimer(s2.matrix(), p, 2);
+    FilterConstraints::Matrix p2 = txm_.txMultimer(s2.matrix(), p, 2 % zdock_.symmetry());
     // row 0: dist p1 -> p0; row 1: dist p1 -> p2
     m << (p1 - p0.matrix()).colwise().squaredNorm().array().sqrt().matrix(),
         (p1 - p2.matrix()).colwise().squaredNorm().array().sqrt().matrix();

@@ -56,7 +56,8 @@ void CreateMultimer::doCreate() {
       for (const auto &x : (allrecords_ ? rec.records() : rec.atoms())) {
         if (zdock::pdb::RecordType::ATOM == x->type() ||
             zdock::pdb::RecordType::HETATM == x->type()) {
-          x->asAtom().serialNum = ++serial;
+          // the serial column holds five digits: start over after 99999
+          x->asAtom().serialNum = serial++ % 99999 + 1;
           x->asAtom().residue.chainId =
               TransformMultimer::CHAINS[i].c_str()[0];
         }

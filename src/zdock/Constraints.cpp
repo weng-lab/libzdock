@@ -34,13 +34,18 @@ const std::vector<Constraint> &Constraints::constraints() const {
 }
 
 std::istream &operator>>(std::istream &s, Constraint &c) {
-  const std::regex r("^([0-9]+)\\s+([A-Z0-9]+)\\s+([A-Z0-9]+)\\s+(.)\\s+([0-9]+"
-                     ")\\s+([0-9]+)\\s+([A-Z0-9]+)\\s+([A-Z0-9]+)\\s+(.)\\s+(["
-                     "0-9]+)\\s+([0-9.]+)(\\s+(MIN|MAX))?$");
+  // serial, atom, residue, chain, residue number (may be negative): twice
+  const std::regex r(
+      "^([0-9]+)\\s+([A-Z0-9]+)\\s+([A-Z0-9]+)\\s+(.)\\s+(-?[0-9]+)"
+      "\\s+([0-9]+)\\s+([A-Z0-9]+)\\s+([A-Z0-9]+)\\s+(.)\\s+(-?[0-9]+)"
+      "\\s+([0-9.]+)(\\s+(MIN|MAX))?$");
   std::smatch cm;
   std::string line;
   std::string ctype;
   if (std::getline(s, line)) {
+    if (!line.empty() && '\r' == line.back()) {
+      line.pop_back(); // CRLF file
+    }
     if (std::regex_match(line, cm, r)) {
       try {
         c.recCoord.serialNum = std::stoi(cm[1]);

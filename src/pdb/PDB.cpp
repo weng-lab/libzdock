@@ -12,6 +12,12 @@ namespace e = ::Eigen;
 
 namespace zdock {
 
+namespace {
+// The widest model number the MODEL record can hold. Models are stored by
+// number, so an unchecked one could allocate without limit.
+constexpr int kMaxModelNumber = 99999;
+} // namespace
+
 PDB::PDB() : filter_([](const zdock::pdb::Record &) { return true; }) {}
 
 PDB::PDB(const PDB &other) {
@@ -93,7 +99,11 @@ void PDB::read_(const std::string &fn) {
       }
       switch (record->type()) {
       case p::RecordType::MODEL:
-        m = record->as<p::ModelRecord>().num;
+        if (record->as<p::ModelRecord>().num < 0 ||
+            record->as<p::ModelRecord>().num > kMaxModelNumber) {
+          throw Exception("Invalid MODEL number in PDB file '" + fn + "'");
+        }
+        m = static_cast<size_t>(record->as<p::ModelRecord>().num);
         while (models_.size() < m) {
           // TODO: probably make this a map instead...
           models_.push_back(std::make_shared<zdock::Model>());
@@ -149,16 +159,25 @@ void PDB::append(const Record &r, const int model) {
   }
 }
 
+const PDB::Model *PDB::firstModel_() const {
+  for (const auto &model : models_) {
+    if (!model->atoms_.empty()) {
+      return &model;
+    }
+  }
+  return models_.empty() ? nullptr : &models_[0];
+}
+
 const PDB::Matrix &PDB::matrix() const {
-  if (models_.size() > 0) {
-    return models_[0]->matrix(); // first model
+  if (const Model *model = firstModel_()) {
+    return (*model)->matrix();
   }
   return matrix_; // only model
 }
 
 const PDB::Matrix &PDB::setMatrix(const Matrix &m) {
-  if (models_.size() > 0) {
-    return models_[0]->setMatrix(m); // first model
+  if (const Model *model = firstModel_()) {
+    return (*model)->setMatrix(m);
   } else {                           // only model
     std::lock_guard<std::mutex> lock(lock_);
     if (m.rows() != 3 || m.cols() != static_cast<long>(atoms_.size())) {
@@ -181,10 +200,15 @@ size_t PDB::nmodels() const { return models_.size(); }
 
 const std::vector<PDB::Record> &PDB::records() const { return records_; }
 
-const std::vector<PDB::Record> &PDB::atoms() const { return atoms_; }
+const std::vector<PDB::Record> &PDB::atoms() const {
+  if (const Model *model = firstModel_()) {
+    return (*model)->atoms_;
+  }
+  return atoms_;
+}
 
 const PDB::Record &PDB::operator[](const int serial) const {
-  for (const auto &a : atoms_) {
+  for (const auto &a : atoms()) {
     if (serial == a->asAtom().serialNum) {
       return a;
     }
