@@ -61,8 +61,9 @@ void Pruning::prune() {
   }
 
   // read pdb file (CA only!)
-  PDB pdb(strucfn_,
-          [](const auto &r) { return Utils::trim_copy(r.atom.name) == "CA"; });
+  PDB pdb(strucfn_, [](const auto &r) {
+    return Utils::trim_copy(r.asAtom().name) == "CA";
+  });
   const double strucsize = pdb.matrix().cols();
 
   // pre-compute all poses
@@ -72,7 +73,8 @@ void Pruning::prune() {
       poses0.push_back(
           txm_.txMultimer(pdb.matrix(), v[i], 0)); // "left side" of "receptor"
       poses1.push_back(
-          txm_.txMultimer(pdb.matrix(), v[i], 2)); // "right side" of "receptor"
+          txm_.txMultimer(pdb.matrix(), v[i],
+                          2 % zdock_.symmetry())); // "right side" of "receptor"
     }
   } else {
     for (size_t i = 0; i < n; ++i) {

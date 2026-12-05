@@ -5,6 +5,7 @@
 #include "Test.hpp"
 #include "ZDOCK.hpp"
 
+#include <algorithm>
 #include <sstream>
 #include <string>
 
@@ -87,4 +88,17 @@ TEST_CASE("ZDOCK serialization preserves format-specific fields", "[ZDOCK]") {
   REQUIRE(multimerText.str().find("81\t1.2\t24\n") == 0);
   REQUIRE(multimerText.str().find("4.916730\t0.938406\t78\t73\t21.22") !=
           std::string::npos);
+}
+
+TEST_CASE("ZDOCK serialization keeps long structure names whole", "[ZDOCK]") {
+  // Invariant: the translation columns follow the file name at any length.
+  zdock::ZDOCK docking(test::getpath("ZDOCK/6GWC.zd.out"));
+  const std::string name(1000, 'x');
+  docking.receptor().filename = name;
+  std::ostringstream output;
+  output << docking.receptor();
+  const std::string text = output.str();
+
+  REQUIRE(text.rfind(name + "\t", 0) == 0);
+  REQUIRE(std::count(text.begin(), text.end(), '\t') == 3);
 }

@@ -6,7 +6,31 @@
 #include "Test.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <string>
+
+namespace {
+
+// A PDB file that exists for one test.
+class TemporaryPDB {
+public:
+  explicit TemporaryPDB(const std::string &text)
+      : path_(std::filesystem::temp_directory_path() /
+              ("libzdock-test-" + std::to_string(Catch::rngSeed()) + ".pdb")) {
+    std::ofstream(path_) << text;
+  }
+  ~TemporaryPDB() { std::filesystem::remove(path_); }
+  std::string name() const { return path_.string(); }
+
+private:
+  std::filesystem::path path_;
+};
+
+const std::string kAtom = "ATOM      1  N   GLY A   1       1.000   2.000"
+                          "   3.000  1.00 10.00           N\n";
+
+} // namespace
 
 TEST_CASE("PDB atoms can be located by stable identity", "[pdb]") {
   // Invariant: serial and full-coordinate lookups identify the same atom.
@@ -20,7 +44,7 @@ TEST_CASE("PDB atoms can be located by stable identity", "[pdb]") {
   coordinate.resNum = 1;
 
   REQUIRE(pdb[coordinate] == bySerial);
-  REQUIRE(bySerial->atom.serialNum == 352);
+  REQUIRE(bySerial->asAtom().serialNum == 352);
 }
 
 TEST_CASE("PDB atom lookup rejects absent or mismatched identities", "[pdb]") {
@@ -41,8 +65,8 @@ TEST_CASE("PDB filters affect atoms but preserve input records", "[pdb]") {
   // Invariant: filtering selects coordinates without discarding parsed records.
   const std::string filename = test::getpath("2OOB/ligand.pdb");
   const zdock::PDB unfiltered(filename);
-  const zdock::PDB alphaCarbons(filename, [](const libpdb::PDB &record) {
-    return zdock::Utils::trim_copy(record.atom.name) == "CA";
+  const zdock::PDB alphaCarbons(filename, [](const zdock::pdb::Record &record) {
+    return zdock::Utils::trim_copy(record.asAtom().name) == "CA";
   });
 
   REQUIRE(alphaCarbons.atoms().size() < unfiltered.atoms().size());
@@ -50,7 +74,7 @@ TEST_CASE("PDB filters affect atoms but preserve input records", "[pdb]") {
   REQUIRE(alphaCarbons.matrix().cols() ==
           static_cast<long>(alphaCarbons.atoms().size()));
   for (const auto &atom : alphaCarbons.atoms()) {
-    REQUIRE(zdock::Utils::trim_copy(atom->atom.name) == "CA");
+    REQUIRE(zdock::Utils::trim_copy(atom->asAtom().name) == "CA");
   }
 }
 
@@ -66,17 +90,17 @@ TEST_CASE("PDB value operations preserve observable coordinates", "[pdb]") {
   REQUIRE(assigned.matrix().isApprox(original.matrix()));
   REQUIRE(assigned.records().size() == original.records().size());
 
-  const double originalX = original.atoms()[0]->atom.xyz[0];
-  copied.atoms()[0]->atom.xyz[0] += 10.0;
-  assigned.atoms()[0]->atom.xyz[0] += 20.0;
-  REQUIRE(original.atoms()[0]->atom.xyz[0] == originalX);
+  const double originalX = original.atoms()[0]->asAtom().xyz[0];
+  copied.atoms()[0]->asAtom().xyz[0] += 10.0;
+  assigned.atoms()[0]->asAtom().xyz[0] += 20.0;
+  REQUIRE(original.atoms()[0]->asAtom().xyz[0] == originalX);
   REQUIRE(copied.atoms()[0] != original.atoms()[0]);
   REQUIRE(assigned.atoms()[0] != original.atoms()[0]);
 }
 
 TEST_CASE("PDB copies preserve a filter's selected record graph", "[pdb]") {
   // Invariant: copies preserve prior selections without running the filter again.
-  auto firstAtomOnly = [seen = size_t{0}](const libpdb::PDB &) mutable {
+  auto firstAtomOnly = [seen = size_t{0}](const zdock::pdb::Record &) mutable {
     return seen++ == 0;
   };
   const zdock::PDB original(test::getpath("2OOB/ligand.pdb"), firstAtomOnly);
@@ -144,4 +168,27 @@ TEST_CASE("Empty PDB structures have no centroid", "[pdb]") {
   // Invariant: centroid calculation rejects an empty coordinate collection.
   const zdock::PDB empty;
   REQUIRE_THROWS_AS(empty.centroid(), zdock::Exception);
+}
+
+TEST_CASE("PDB rejects model numbers that would exhaust memory", "[pdb]") {
+  // Invariant: a MODEL number outside 0-99999 fails before anything is sized by it.
+  for (const std::string number :
+       {"      -1", "99999999", "  100000", "-9999999"}) {
+    const TemporaryPDB file("MODEL " + number + "\n" + kAtom + "ENDMDL\n");
+    REQUIRE_THROWS_AS(zdock::PDB(file.name()), zdock::Exception);
+  }
+}
+
+TEST_CASE("PDB atoms come from the first model that has any", "[pdb]") {
+  // Invariant: atoms, matrix, and lookup agree, also when numbering starts late.
+  const TemporaryPDB file("MODEL        5\n" + kAtom + "ENDMDL\n");
+  zdock::PDB pdb(file.name());
+
+  REQUIRE(pdb.atoms().size() == 1);
+  REQUIRE(pdb.matrix().cols() == 1);
+  REQUIRE(pdb[1] == pdb.atoms()[0]);
+  zdock::PDB::Matrix moved = pdb.matrix();
+  moved.array() += 1.0;
+  pdb.setMatrix(moved);
+  REQUIRE(pdb.atoms()[0]->asAtom().xyz[2] == Catch::Approx(4.0));
 }

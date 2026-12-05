@@ -22,6 +22,10 @@ SPDX-License-Identifier: BSD-2-Clause
   * [BUILDING](#building)
   * [CONSTRAINT FILES](#constraint-files)
   * [REFERENCES](#references)
+- [Modern PDB record API](#modern-pdb-record-api)
+  * [RECORD TYPES](#record-types)
+  * [PARSING AND FORMATTING](#parsing-and-formatting)
+  * [FORMAT REFERENCES](#format-references)
 - [libpdb++ enhanced to support updated PDB specifications](#libpdb-enhanced-to-support-updated-pdb-specifications)
 - [PDB++](#pdb)
   * [NAME](#name)
@@ -186,7 +190,7 @@ SYNOPSIS
 
 // read pdb file (CA only)
 PDB pdb("filename.pdb", [](const auto &r) {
-  return Utils::trim_copy(r.atom.name) == "CA";
+  return Utils::trim_copy(r.asAtom().name) == "CA";
 });
 
 // or...
@@ -221,7 +225,7 @@ std::cout << pdb.matrix().rowwise().mean() << std::endl;
 DESCRIPTION
 -----------
 
-This library is partly based on libpdb++, obtained from [RBVI (UCSF)](http://www.cgl.ucsf.edu/Overview/software.html#pdbio). The existing code was updated to match the current PDB standard (there's still some work in progress here but the major record types are done). A wrapper class __PDB__ was created as a container for PDB records and to provide collections of __ATOM__ and __HETATM__ records as a _[Eigen](http://eigen.tuxfamily.org/)_ matrix. The __PDB__ class supports PDB files with and without __MODELs__. The second part of this library provides classes to deal with __ZDOCK__ and __M-ZDOCK__ output files as well as distance constraints. Coordinate transformations have been implemented for both __ZDOCK__ and __M-ZDOCK__ predictions, see [here](https://github.com/weng-lab/libpdb/blob/master/src/zdock/TransformLigand.hpp#L90-L112) and [here](https://github.com/weng-lab/libpdb/blob/master/src/zdock/TransformMultimer.hpp#L99-L110) respectively. A number of executable programs are available for common tasks, such as creation of transformed ligand, complexes and multimers, the application of constraints as a post-processing method, calculation of centroids, pruning, etc.
+This library was originally based on libpdb++, obtained from [RBVI (UCSF)](http://www.cgl.ucsf.edu/Overview/software.html#pdbio). The libpdb++ record layer has since been rewritten from scratch as the modern, typed [zdock::pdb::Record](#modern-pdb-record-api) class; it implements the February 1992 PDB format, the PDBRUN 5/6 USER scene records, and the zlab ZDATOM extension, and produces byte-for-byte the same record text as the class it replaced. The wrapper class __PDB__ is a container for these PDB records and provides collections of __ATOM__ and __HETATM__ records as a _[Eigen](http://eigen.tuxfamily.org/)_ matrix. The __PDB__ class supports PDB files with and without __MODELs__. The second part of this library provides classes to deal with __ZDOCK__ and __M-ZDOCK__ output files as well as distance constraints. Coordinate transformations have been implemented for both __ZDOCK__ and __M-ZDOCK__ predictions, see [here](https://github.com/weng-lab/libpdb/blob/master/src/zdock/TransformLigand.hpp#L90-L112) and [here](https://github.com/weng-lab/libpdb/blob/master/src/zdock/TransformMultimer.hpp#L99-L110) respectively. A number of executable programs are available for common tasks, such as creation of transformed ligand, complexes and multimers, the application of constraints as a post-processing method, calculation of centroids, pruning, etc.
 
 BUILDING
 --------
@@ -242,7 +246,7 @@ default compiler is the platform's `c++`. Override tools and flags on the
 command line, for example `make CXX=clang++` or `gmake CXX=g++
 CXXFLAGS='-O2 -g'`.
 
-The Python package and integration tests use [uv](https://docs.astral.sh/uv/). `make test` creates the environment from `python/uv.lock`; use `make python-check` to run isort, Black, mypy, and pylint. The Python package can also be developed independently with `uv --directory python sync --dev`.
+The Python package and integration tests use [uv](https://docs.astral.sh/uv/). `make test` creates the environment from `python/uv.lock`; use `make python-check` to run isort, Black, mypy, and pylint. To run every suite in a container with nothing else installed: `docker build -t libzdock-test . && docker run --rm libzdock-test`. The Python package can also be developed independently with `uv --directory python sync --dev`.
 
 
 CONSTRAINT FILES
@@ -313,10 +317,67 @@ Vreven T, Schweppe DK, Chavez JD, Weisbrod CR, Shibata S, Zheng C, Bruce JE, Wen
 <br/>
 <br/>
 
+# Modern PDB record API
+
+The PDB record layer lives in `include/Record.hpp` under the `zdock::pdb` namespace. It is a clean rewrite of the libpdb++ class it replaced: the February 1992 Brookhaven format, the PDBRUN 5/6 USER scene annotation records, and the zlab `ZDATOM` mark_sur extension, with record text that is byte-for-byte identical to the retired class (verified by a parity harness over the full migrated input corpus). The differences are all in the C++ model:
+
+- A `zdock::pdb::Record` pairs a `RecordType` with one typed payload (`AtomRecord`, `HelixRecord`, `UserGfxLabelRecord`, ...) held in a `std::variant`. Wrong-record field access is a typed error instead of a silent union misread.
+- Parsing and formatting are table-driven: one column layout per record family (per PDBRUN version for USER records), bounded by construction — no format strings, no varargs, no fixed buffers to overrun.
+- The PDBRUN version state is caller-owned (`ParseContext` / `WriteContext`) instead of process globals, so it no longer leaks across files, instances, or threads.
+
+RECORD TYPES
+------------
+
+Every record kind of the 1992 format plus the PDBRUN extensions has a `RecordType` enumerator and, where the record carries fields, a payload struct with typed fields (`std::string` names and ids, `int` continuation numbers, `double` reals, `std::optional` for spec-optional columns). Records with identical column layouts share a payload struct: `AtomRecord` covers ATOM, HETATM, and SIGATM; `AnisouRecord` covers ANISOU and SIGUIJ; `UserGfxPointRecord` covers the seven identical USER GFX coordinate records.
+
+The zlab `ZDATOM` mark_sur extension is a nested `zdock::pdb::Zdatom` payload behind `std::optional<Zdatom>` on `AtomRecord` — the standard ATOM columns are never overloaded with it. ZDATOM keeps its distinct 82-column layout (all other records are 80 columns), including the `*****` overflow convention for charges too wide for the field.
+
+PARSING AND FORMATTING
+----------------------
+
+```C++
+#include "Record.hpp"
+
+....
+
+zdock::pdb::ParseContext context; // per-file PDBRUN input state (defaults to v6)
+std::string line;
+
+while (zdock::pdb::readRecordLine(in, line)) {
+  // parse one record line; USER PDBRUN updates the caller-owned context
+  const auto record = zdock::pdb::Record::parse(line, context);
+
+  if (!record) {
+    // hard field mismatch: the UNKNOWN junk fallback, as before
+    std::cout << zdock::pdb::Record::unknownFrom(line) << '\n';
+    continue;
+  }
+
+  if (record->isAtom()) {
+    const auto &atom = record->asAtom();
+    // atom.serialNum, atom.name, atom.residue, atom.xyz, atom.zdatom, ...
+  }
+
+  std::cout << *record << '\n'; // bounded record text, trailing blanks trimmed
+}
+```
+
+- `zdock::pdb::readRecordLine` reads one record line through the pinned stream semantics: a 4×81-character line buffer, exactly one trailing CR stripped, and the stream failed for lines that do not fit.
+- `Record::parse` returns `std::optional<Record>`; `std::nullopt` only for a hard field mismatch (the caller falls back to `unknownFrom`, as the legacy parse did). Truncated records parse with defaults, never fall back.
+- `ParseContext::coordinateRejections` counts lines that announce themselves as coordinate data (`Record::looksLikeCoordinate`) yet parse as no record at all — the loud signal that a file is losing atoms.
+- `chars()` returns the record text (thread-safe by construction); `chars(const WriteContext&)` takes the PDBRUN output version explicitly, and `write_into(char (&out)[83], const WriteContext&)` is the allocation-free hot-path counterpart for streaming loops.
+
+FORMAT REFERENCES
+-----------------
+
+- [wwPDB File Format v3.3+](https://www.wwpdb.org/documentation/file-format) — record-by-record column layouts (the reference specification for this API).
+- _Protein Data Bank Atomic Coordinate and Bibliographic Entry Format Description_, February 1992, Brookhaven National Laboratory — the format libpdb++ implemented, reproduced here.
+- `docs/libpdbpp-rewrite-plan.md` — the plan and work log of the modernization, including the pinned quirks and their dispositions.
+
 # libpdb++ enhanced to support updated PDB specifications
 libpdb++ from http://www.cgl.ucsf.edu/Overview/software.html#pdbio
 
-Below is a copy of the original libpdb++ manual page. This documentation has not been updated but should still be a valid reference for the libpdb++ part of this library.
+Below is a copy of the original libpdb++ manual page, kept as a historical and format reference. The libpdb++ class itself has been retired from this library — the modern [zdock::pdb::Record](#modern-pdb-record-api) class replaced it, and the last serving version is preserved in the `legacy-final` tag.
 
 PDB++
 =====

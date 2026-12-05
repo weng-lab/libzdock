@@ -202,9 +202,9 @@ const Structure &ZDOCK::structure() const {
 // text representation of structure (in (m-)zdock format)
 std::ostream &operator<<(std::ostream &os, const Structure &obj) {
   char s[256];
-  snprintf(s, sizeof(s), "%s\t%.3f\t%.3f\t%.3f", obj.filename.c_str(),
-           obj.translation[0], obj.translation[1], obj.translation[2]);
-  os << s;
+  snprintf(s, sizeof(s), "\t%.3f\t%.3f\t%.3f", obj.translation[0],
+           obj.translation[1], obj.translation[2]);
+  os << obj.filename << s; // the name may be of any length
   return os;
 }
 

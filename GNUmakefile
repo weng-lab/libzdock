@@ -13,10 +13,10 @@ UV ?= uv
 CATCH_DIR := contrib/Catch2
 CATCH_CPP := $(CATCH_DIR)/extras/catch_amalgamated.cpp
 
-CPPFLAGS += -Icontrib/eigen -Isrc/libpdb++ -Isrc/zdock -Isrc/common \
-            -Isrc/pdb -Iinclude
+CPPFLAGS += -Icontrib/eigen -Isrc/zdock -Isrc/common \
+            -Isrc/pdb -Isrc/record -Iinclude
 CXXFLAGS ?= -O3
-CXXSTANDARD ?= -std=c++14
+CXXSTANDARD ?= -std=c++17
 WARNINGS ?= -Wall -Wextra -pedantic
 LDFLAGS ?=
 LDLIBS ?=
@@ -31,19 +31,15 @@ LIBRARY := zdock
 LIBARCH := $(LIB_DIR)/lib$(LIBRARY).a
 
 LIB_SOURCES := \
-  src/libpdb++/pdbinput.cpp \
-  src/libpdb++/pdb_read.cpp \
-  src/libpdb++/pdb++.cpp \
-  src/libpdb++/pdb_sscanf.cpp \
-  src/libpdb++/pdb_type.cpp \
-  src/libpdb++/pdb_sprntf.cpp \
-  src/libpdb++/pdb_chars.cpp \
   src/zdock/TransformMultimer.cpp \
   src/zdock/Constraints.cpp \
   src/zdock/TransformLigand.cpp \
   src/zdock/TransformUtil.cpp \
   src/zdock/ZDOCK.cpp \
-  src/pdb/PDB.cpp
+  src/pdb/PDB.cpp \
+  src/record/Record.cpp \
+  src/record/Columns.cpp \
+  src/record/RecordText.cpp
 
 TOOL_NAMES := createlig createmultimer pruning constraints centroids zdsplit zdunsplit
 TOOL_SOURCES := \
@@ -54,8 +50,8 @@ TOOL_SOURCES := \
   src/Centroids.cpp \
   src/Split.cpp \
   src/UnSplit.cpp
-TEST_SOURCES := test/Test.cpp test/constraints.cpp test/formatting.cpp \
-  test/multimer.cpp test/pdb.cpp test/prediction.cpp test/rotation.cpp \
+TEST_SOURCES := test/Test.cpp test/constraints.cpp test/multimer.cpp \
+  test/pdb.cpp test/prediction.cpp test/record.cpp test/rotation.cpp \
   test/utils.cpp test/zdock.cpp test/zdock_errors.cpp
 
 LIB_OBJECTS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(LIB_SOURCES))
@@ -66,7 +62,8 @@ DEPS := $(OBJECTS:.o=.d)
 BINS := $(addprefix $(BIN_DIR)/,$(TOOL_NAMES))
 TEST_BIN := $(TEST_DIR)/test
 
-.PHONY: all check-deps test cpp-test python-check python-test doc clean
+.PHONY: all check-deps test cpp-test python-check python-test compare-parsers \
+  zstdio doc clean
 
 all: check-deps $(BINS)
 
@@ -113,6 +110,21 @@ $(OBJ_DIR)/catch_amalgamated.o: $(CATCH_CPP)
 
 cpp-test: check-deps $(TEST_BIN)
 	$(TEST_BIN)
+
+# Legacy-vs-modern parser comparison harness over a PDB file or directory
+# tree (see tools/compare_parsers.cpp for usage).
+compare-parsers: check-deps $(LIBARCH) | $(BIN_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CXXSTANDARD) $(WARNINGS) \
+	  -o $(BIN_DIR)/compare_parsers tools/compare_parsers.cpp $(LIBARCH) \
+	  $(LDLIBS)
+
+# Minimal zstd stream filter for the parity snapshot tooling (opt-in;
+# requires the system libzstd development files; see
+# tools/parity/README.md). Not part of `all` so the default build keeps
+# no new dependency.
+zstdio: | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(CXXSTANDARD) $(WARNINGS) \
+	  -o $(BIN_DIR)/zstdio tools/parity/zstdio.cpp -lzstd
 
 python-test: all
 	$(UV) --directory $(PYTHON_DIR) run python -m unittest discover -s tests -v
