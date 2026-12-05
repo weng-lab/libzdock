@@ -11,7 +11,7 @@ repository-root folder `rust/`, without changing the C++ tree or its
 observable behavior.
 
 Status: **record layer complete (R0–R7), PDB wrapper and ZDOCK reader
-ported (P1), transforms ported (P2)**; this document is the living plan and
+ported (P1), transforms (P2) and constraints (P3) ported**; this document is the living plan and
 work log for that effort.
 
 ## Progress log
@@ -187,6 +187,16 @@ work log for that effort.
   outside the box: largest difference 4e-13, tolerance 1e-9. The
   centroid keeps its exact Eigen-order sum (`linalg.rs`). Next: the
   constraints, then the seven tools.
+
+- **P3 — constraints (2026-12-05)**: `constraints.rs` ports `Constraint`
+  and `Constraints` without a regex crate: a small backtracking matcher
+  tries the C++ grammar's alternatives in `std::regex` order (so a blank
+  chain between runs of blanks matches as in C++), numbers convert as
+  `stoi`/`stod` (range errors fail), and the text writes the distance as
+  `ostream` does (`%g`, `cscan::general`). `tests/constraints.rs` ports
+  the C++ suite; `tests/differential_constraints.rs` compares the C++
+  `operator>>`/`operator<<` on mutated lines (250,000 on two seeds, no
+  difference). Next: the seven tools.
 
 ## Role of the C++ rewrite
 

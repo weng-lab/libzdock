@@ -19,6 +19,10 @@ pub enum Error {
     ZdockInvalidFormat(String),
     /// `zdock::ZDOCKUnsupported`: an accessor of the other format.
     ZdockUnsupported(String),
+    /// `zdock::ConstraintException`: a constraints file did not read.
+    Constraint(String),
+    /// `zdock::PathException`: a path that does not resolve.
+    Path(String),
 }
 
 impl Error {
@@ -44,7 +48,9 @@ impl fmt::Display for Error {
         | Error::AtomNotFound(m)
         | Error::PdbOpen(m)
         | Error::ZdockInvalidFormat(m)
-        | Error::ZdockUnsupported(m)) = self;
+        | Error::ZdockUnsupported(m)
+        | Error::Constraint(m)
+        | Error::Path(m)) = self;
         f.write_str(m)
     }
 }

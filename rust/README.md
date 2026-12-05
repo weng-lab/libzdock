@@ -18,10 +18,11 @@ conversions and Eigen's summation order are reproduced, not approximated.
 The docking transforms (`LigandTransform`, `MultimerTransform`, from
 `zdock::TransformLigand` / `TransformMultimer`) use nalgebra and match the
 C++ classes to within rounding (below 1e-12 on protein coordinates) rather
-than bit for bit.
+than bit for bit. `Constraints` reads constraint files as `zdock::Constraints`
+does, `std::regex` backtracking and `stoi`/`stod` range errors included.
 
-Status: **record layer complete (R0–R7); `Pdb`, `Zdock` (P1) and the
-transforms (P2) ported** — see
+Status: **record layer complete (R0–R7); `Pdb`, `Zdock` (P1), the
+transforms (P2) and the constraints (P3) ported** — see
 [`docs/libpdb-rust-port-plan.md`](../docs/libpdb-rust-port-plan.md) for the
 plan, the pinned semantics, and the phase gates. The C++ test suite in
 [`test/record.cpp`](../test/record.cpp) is the executable specification.

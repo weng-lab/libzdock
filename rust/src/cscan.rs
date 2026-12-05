@@ -420,6 +420,38 @@ pub(crate) fn fixed(x: f64, precision: usize) -> String {
     format!("{x:.precision$}")
 }
 
+/// `ostream << double` with the default flags (`%g` at `precision`
+/// significant digits): fixed or scientific by the exponent, trailing zeros
+/// dropped.
+pub(crate) fn general(x: f64, precision: usize) -> String {
+    if !x.is_finite() {
+        return fixed(x, 0);
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    let p = precision.max(1);
+    let sci = format!("{x:.prec$e}", prec = p - 1); // correctly rounded
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exponent: i64 = exponent.parse().unwrap_or(0);
+    let trim = |s: &str| {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            s.to_owned()
+        }
+    };
+    #[allow(clippy::cast_possible_wrap)]
+    if exponent < -4 || exponent >= p as i64 {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", trim(mantissa), exponent.abs())
+    } else {
+        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        let decimals = (p as i64 - 1 - exponent) as usize;
+        trim(&format!("{x:.decimals$}"))
+    }
+}
+
 /// `snprintf` into the C++ writer's `char s[256]`: at most 255 bytes.
 pub(crate) fn bounded(mut text: String) -> String {
     text.truncate(255); // ASCII only: every byte is a boundary
@@ -523,5 +555,11 @@ mod tests {
         assert_eq!(fixed(-f64::NAN, 1), "-nan");
         assert_eq!(fixed(f64::NEG_INFINITY, 6), "-inf");
         assert_eq!(bounded("x".repeat(300)).len(), 255);
+        assert_eq!(general(7.3, 6), "7.3");
+        assert_eq!(general(1234567.0, 6), "1.23457e+06");
+        assert_eq!(general(0.0001, 6), "0.0001");
+        assert_eq!(general(0.00001234, 6), "1.234e-05");
+        assert_eq!(general(999999.5, 6), "1e+06");
+        assert_eq!(general(100.0, 6), "100");
     }
 }

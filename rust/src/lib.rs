@@ -23,6 +23,7 @@
 //! nalgebra, re-exported as [`nalgebra`]).
 
 mod columns;
+mod constraints;
 mod cscan;
 mod error;
 mod fields;
@@ -37,6 +38,7 @@ mod transform;
 mod zdock;
 
 pub use columns::{ColumnKind, ColumnReader, ColumnSpec, ColumnWriter};
+pub use constraints::{Constraint, ConstraintType, Constraints};
 pub use error::Error;
 pub use fields::{MAX_INT_DIGITS, MAX_REAL_DIGITS, parse_fixed_int, parse_fixed_real};
 pub use nalgebra;
