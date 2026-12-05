@@ -75,7 +75,7 @@ def output_file(job: Path) -> Path | None:
 
 
 def header(zdock_out: Path) -> tuple[str, list[str], int]:
-    """(kind, structure file names, prediction count) from the header."""
+    """(kind, structure file names (receptor first), prediction count) from the header."""
     lines = zdock_out.read_bytes().decode("latin-1").splitlines()
     first = lines[0].split() if lines else []
     if len(first) == 2:
@@ -84,6 +84,8 @@ def header(zdock_out: Path) -> tuple[str, list[str], int]:
         kind, names, size = "mzdock", [lines[2]], 3
     else:
         kind, names, size = "zdock", lines[3:5], 5
+        if first[2] == "1":  # switched: the ligand's line comes first
+            names = names[::-1]
     files = [n.split()[0] if n.split() else "" for n in names]
     return kind, files, max(0, len(lines) - size)
 
