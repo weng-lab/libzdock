@@ -10,7 +10,8 @@ class in `include/Record.hpp` and `src/record/` — to Rust, in a new
 repository-root folder `rust/`, without changing the C++ tree or its
 observable behavior.
 
-Status: **scaffold (R0 complete)**; this document is the living plan and
+Status: **record layer complete (R0–R7), PDB wrapper and ZDOCK reader
+ported (P1)**; this document is the living plan and
 work log for that effort.
 
 ## Progress log
@@ -145,6 +146,31 @@ work log for that effort.
   (`gemmi_check.py`). Data and per-run results:
   `/zdockdata/tests/libzdock`.
 
+- **P1 — PDB wrapper and ZDOCK reader (2026-12-05)**: the first step past
+  the record layer, toward the tools running on this crate. `zdock.rs`
+  ports `zdock::ZDOCK` (old-style, new-style, switched and M-ZDOCK output,
+  the same errors and messages, the same written text), `pdb.rs` ports
+  `zdock::PDB` (records, atoms, models, the coordinate matrix, lookups,
+  the centroid), and `error.rs` the exception classes. The C++ reader
+  classifies a line by how many fields `sscanf` converts, so `cscan.rs`
+  reproduces glibc `%lf`/`%d`, libstdc++ `>> double` and `printf %.Nf`
+  exactly (`0e5`, `1ex`, `nan(1)`, hex floats, overflow). `linalg.rs`
+  sums in Eigen 3.4's order (`packetwise_redux_impl`: rows 0-1 in one
+  SSE2/NEON packet, four columns added pairwise; row 2 in order), so the
+  centroid matches the default C++ build bit for bit; a `-march=native`
+  AVX build sums differently, C++ and Rust alike. Records are owned once
+  and the atom lists index them, which keeps the `shared_ptr` behavior
+  (a matrix update shows in `records()`); a clone shares nothing. The
+  filter applies while reading only, the one place the tools use it.
+  Tests: `tests/zdock.rs` and `tests/pdb.rs` port the C++ suites;
+  `tests/differential_zdock.rs` and `tests/differential_pdb.rs` compile
+  the C++ classes (`rust/tests/cxx/`) and compare every value bit for
+  bit on the fixtures and on mutated files (every ZDOCK error path and
+  format; MODEL/ENDMDL mixes, bad model numbers, CRLF, overlong lines).
+  CI's Rust job now checks out the submodules (Eigen). Next: the
+  transforms (`TransformLigand`, `TransformMultimer`, Eigen operation
+  order), constraints, then the seven tools.
+
 ## Role of the C++ rewrite
 
 The C++ modernization (see `libpdbpp-rewrite-plan.md`) is complete and is the
@@ -170,9 +196,9 @@ behavior.
 - A standalone Cargo crate. No FFI, no build-system coupling: `GNUmakefile`
   MUST remain the only native build system and MUST NOT gain Rust targets
   (mirrors how `python/` is an independent uv-managed project).
-- Out of scope: the `zdock::PDB` wrapper, Eigen matrix, ZDOCK/M-ZDOCK layers,
-  and the CLI tools. Those MAY become follow-up ports once the record layer
-  is proven.
+- Follow-up ports, now that the record layer is proven: the `zdock::PDB`
+  wrapper and the ZDOCK reader (P1, done), then the transforms, the
+  constraints and the CLI tools (see the progress log).
 
 ## Crate shape
 

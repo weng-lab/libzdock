@@ -11,7 +11,12 @@ Cargo-managed crate. It implements the February 1992 Brookhaven PDB format,
 the PDBRUN 5/6 USER scene records, and the zlab `ZDATOM` mark_sur extension,
 with record text byte-for-byte identical to the C++ class it ports.
 
-Status: **scaffold (R0)** — the record API lands phase by phase; see
+Beyond the record layer it ports the PDB file wrapper (`Pdb`, from
+`zdock::PDB`) and the (M-)ZDOCK output reader (`Zdock`, from
+`zdock::ZDOCK`), with the same values bit for bit: the C library
+conversions and Eigen's summation order are reproduced, not approximated.
+
+Status: **record layer complete (R0–R7); `Pdb` and `Zdock` ported (P1)** — see
 [`docs/libpdb-rust-port-plan.md`](../docs/libpdb-rust-port-plan.md) for the
 plan, the pinned semantics, and the phase gates. The C++ test suite in
 [`test/record.cpp`](../test/record.cpp) is the executable specification.
@@ -24,12 +29,16 @@ cargo clippy -- -D warnings
 cargo fmt --check
 ```
 
-`cargo test` includes a differential fuzz test (`tests/differential.rs`): it
-compiles the C++ parser (`$CXX` or `c++`) and compares both on mutated record
-lines.
+`cargo test` includes differential fuzz tests: `tests/differential.rs`
+compiles the C++ record parser (`$CXX` or `c++`) and compares both on mutated
+record lines; `tests/differential_zdock.rs` and `tests/differential_pdb.rs`
+do the same for the ZDOCK reader and the PDB wrapper on mutated files (the
+PDB one needs the Eigen submodule, `contrib/eigen`).
 
 ```bash
 LIBPDB_FUZZ_SEED=7 LIBPDB_FUZZ_LINES=1000000 cargo test --release --test differential
+LIBPDB_FUZZ_SEED=7 LIBPDB_ZDOCK_FILES=200000 cargo test --release --test differential_zdock
+LIBPDB_FUZZ_SEED=7 LIBPDB_PDB_FILES=50000 cargo test --release --test differential_pdb
 ```
 
 The crate is development-only for now: it is not wired into the GNU make

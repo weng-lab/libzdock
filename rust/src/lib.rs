@@ -16,16 +16,25 @@
 //! and payload types, R2 the column-table walk and the shared fixed-format
 //! field parser and emitters, and R3 the simple families' parse and
 //! format paths with their golden tests.
+//!
+//! Beyond the record layer, [`Zdock`] ports the (M-)ZDOCK output parser
+//! (`zdock::ZDOCK`) and [`Pdb`] the PDB file wrapper (`zdock::PDB`).
 
 mod columns;
+mod cscan;
+mod error;
 mod fields;
+mod linalg;
 mod payload;
+mod pdb;
 mod reader;
 mod record;
 mod record_text;
 mod record_type;
+mod zdock;
 
 pub use columns::{ColumnKind, ColumnReader, ColumnSpec, ColumnWriter};
+pub use error::Error;
 pub use fields::{MAX_INT_DIGITS, MAX_REAL_DIGITS, parse_fixed_int, parse_fixed_real};
 pub use payload::{
     AggrgtRecord, AgrdesRecord, AnisouRecord, AtomRecord, AuthorRecord, CaveatRecord, CmpontRecord,
@@ -40,6 +49,8 @@ pub use payload::{
     UserMarknameRecord, UserObjectRecord, UserPdbrunRecord, UserRadiusRecord, UserRecord,
     UserViewportRecord, UserWindowRecord, Zdatom, payload_for,
 };
+pub use pdb::{Coord, Matrix, Model, Pdb, RecordCoord};
 pub use reader::read_record_line;
 pub use record::{ParseContext, Record, WriteContext};
 pub use record_type::{GfxType, RecordType};
+pub use zdock::{Prediction, Structure, Zdock};
