@@ -26,6 +26,7 @@ import argparse
 import collections
 import concurrent.futures
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,7 @@ XYZ_TOLERANCE = 1e-9  # both read the same %8.3f text: only ulps may differ
 # gemmi keeps occupancy and B-factor as 32-bit floats: %6.2f values agree
 # to ~1e-5 relative
 F32_TOLERANCE = 1e-4
+CHARGE = re.compile(r"[0-9][+-]")  # columns 79-80 in the 1992 format
 EXAMPLES = 8
 
 
@@ -127,12 +129,17 @@ def compare(ours: list[object], theirs: tuple[object, ...],
             diffs.append("tempFactor")
         if str(element).strip() and \
                 str(element).strip().upper() != g_element.upper():
-            diffs.append("element")
+            # gemmi turns a symbol that is no element (a PDBQT atom type
+            # such as "A") into X; we keep the text
+            diffs.append("expected:unknown-element" if g_element == "X"
+                         else "element")
         text = str(charge).strip()
         if text:
-            value = int(text[0]) * (-1 if text.endswith("-") else 1) \
-                if text[0].isdigit() else None
-            if value != g_charge:
+            if not CHARGE.fullmatch(text):
+                # not the spec's digit + sign (PDBQT puts atom types in
+                # these columns): gemmi drops it, we keep the text
+                diffs.append("expected:nonstandard-charge")
+            elif int(text[0]) * (-1 if text[1] == "-" else 1) != g_charge:
                 diffs.append("charge")
     return diffs
 
@@ -143,11 +150,39 @@ def check_file(label: str, path: Path, binary: Path) -> dict[str, object]:
     try:
         theirs = gemmi_atoms(path)
     except (RuntimeError, ValueError) as error:
+        # an mmCIF file uploaded as PDB: gemmi refuses it, our parser reads
+        # its ATOM rows as garbage atoms (www refuses mmCIF since 2026-12-05)
+        if any(line[:11].lower().startswith(("data_", "loop_", "_atom_site."))
+               for line in raw_lines):
+            return {"path": label, "atoms": len(ours),
+                    "expected:mmcif-file": str(error)}
+        if str(error).startswith("Wrong format for charge"):
+            # columns 79-80 hold text that is no charge: gemmi refuses the
+            # whole file, we keep the text
+            return {"path": label, "atoms": len(ours),
+                    "expected:gemmi-refuses-charge": str(error)}
         return {"path": label, "atoms": len(ours), "gemmi_error": str(error)}
     result: dict[str, object] = {"path": label, "atoms": len(ours)}
     if len(ours) != len(theirs):
-        result["count"] = [len(ours), len(theirs)]
-        return result
+        ends = [n for n, line in enumerate(raw_lines, 1)
+                if line.rstrip() in ("END", "end")]
+        stars = sum(1 for line in raw_lines
+                    if line[:6].upper() in ("ATOM  ", "HETATM")
+                    and "*" in line[30:54])
+        if ends and len(theirs) == sum(1 for a in ours if int(a[0]) < ends[0]):  # type: ignore[call-overload]
+            # gemmi stops at the first END record; we read on (as legacy
+            # did), so a file of several structures pasted together is one
+            # structure to us: compare what both read
+            result["expected:read-past-end"] = [len(ours), len(theirs)]
+            ours = [a for a in ours if int(a[0]) < ends[0]]  # type: ignore[call-overload]
+        elif stars and len(ours) + stars == len(theirs):
+            # coordinates printed as ***** (too wide for the column): we
+            # refuse those atoms, gemmi reads the stars as 0
+            result["expected:star-coordinates"] = [len(ours), len(theirs)]
+            return result
+        else:
+            result["count"] = [len(ours), len(theirs)]
+            return result
     # gemmi regroups residues and chains (a complex whose two molecules
     # share chain A and restart their serials comes back reordered), so
     # atoms pair first on their whole identity, then leftovers by serial
@@ -156,31 +191,49 @@ def check_file(label: str, path: Path, binary: Path) -> dict[str, object]:
         return (int(serial), str(name).strip(), str(resname).strip(), seq,  # type: ignore[call-overload]
                 blank(str(icode)), blank(str(chain)).strip())
 
+    # (with the coordinates first: a file of several ligand poses repeats
+    # the same serials, names and residue in every pose)
+    def place(x: object, y: object, z: object) -> tuple[float, ...]:
+        return tuple(round(float(v), 3) for v in (x, y, z))  # type: ignore[arg-type]
+
+    by_place: dict[tuple[object, ...], collections.deque[int]] = {}
     by_identity: dict[tuple[object, ...], collections.deque[int]] = {}
     by_serial: dict[int, collections.deque[int]] = {}
     for index, atom in enumerate(theirs):
         key = identity(atom[-1], atom[0], atom[2], atom[4], atom[5], atom[3])
+        by_place.setdefault(key + place(*atom[6:9]),
+                            collections.deque()).append(index)
         by_identity.setdefault(key, collections.deque()).append(index)
         by_serial.setdefault(int(atom[-1]), collections.deque()).append(index)  # type: ignore[call-overload]
     used = [False] * len(theirs)
     pairs: list[tuple[list[object], int | None]] = []
-    leftovers = []
-    for a in ours:
-        queue = by_identity.get(identity(a[2], a[3], a[5], a[7], a[8], a[6]))
-        if queue:
-            index = queue.popleft()
-            used[index] = True
-            pairs.append((a, index))
-        else:
-            leftovers.append(a)
-    for a in leftovers:
-        queue = by_serial.get(int(a[2]), collections.deque())  # type: ignore[call-overload]
+
+    def take(queue: collections.deque[int] | None) -> int | None:
         while queue and used[queue[0]]:
             queue.popleft()
-        index = queue.popleft() if queue else None
-        if index is not None:
-            used[index] = True
-        pairs.append((a, index))
+        if not queue:
+            return None
+        index = queue.popleft()
+        used[index] = True
+        return index
+
+    unplaced = []
+    for a in ours:
+        key = identity(a[2], a[3], a[5], a[7], a[8], a[6])
+        index = take(by_place.get(key + place(*a[9:12])))
+        if index is None:
+            unplaced.append(a)
+        else:
+            pairs.append((a, index))
+    leftovers = []
+    for a in unplaced:
+        index = take(by_identity.get(identity(a[2], a[3], a[5], a[7], a[8], a[6])))
+        if index is None:
+            leftovers.append(a)
+        else:
+            pairs.append((a, index))
+    for a in leftovers:
+        pairs.append((a, take(by_serial.get(int(a[2])))))  # type: ignore[call-overload]
     classes: collections.Counter[str] = collections.Counter()
     examples: dict[str, list[object]] = {}
     for a, index in sorted(pairs, key=lambda pair: int(pair[0][0])):  # type: ignore[call-overload]
@@ -200,13 +253,16 @@ def check_file(label: str, path: Path, binary: Path) -> dict[str, object]:
     return result
 
 
-def snapshot_files(snap: Path, zstdio: Path, limit: int
+def snapshot_files(snap: Path, zstdio: Path, limit: int, skip: int = 0
                    ) -> Iterator[tuple[str, bytes]]:
     manifest = json.loads((snap / "manifest.json").read_text("utf-8"))
-    count = 0
+    count = skipped = 0
     for chunk in snapshot.as_list(manifest["chunks"]):
         for entry in snapshot.stream_chunk(snap, zstdio,
                                            snapshot.as_str(chunk["name"])):
+            if skipped < skip:
+                skipped += 1
+                continue
             raw = [snapshot.as_str(r["raw"])
                    for r in snapshot.as_list(entry["records"])]
             body = "\n".join(raw) + ("\n" if raw else "")
@@ -246,10 +302,13 @@ def main() -> int:
                         default=root / "bin" / "zstdio")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--max-files", type=int, default=0)
+    parser.add_argument("--skip-files", type=int, default=0,
+                        help="start after this many snapshot files")
     options = parser.parse_args()
     options.output.mkdir(parents=True, exist_ok=True)
     files = (snapshot_files(options.snapshot.resolve(),
-                            options.zstdio.resolve(), options.max_files)
+                            options.zstdio.resolve(), options.max_files,
+                            options.skip_files)
              if options.snapshot else
              directory_files(options.input, options.max_files))
 
@@ -273,7 +332,11 @@ def main() -> int:
             result = pending.pop(0).result()
             seen += 1
             atoms += int(result["atoms"])  # type: ignore[call-overload]
-            keys = [k for k in ("gemmi_error", "count") if k in result]
+            keys = [k for k in ("gemmi_error", "count", "expected:mmcif-file",
+                                "expected:gemmi-refuses-charge",
+                                "expected:read-past-end",
+                                "expected:star-coordinates")
+                    if k in result]
             for key in keys:
                 totals[f"file:{key}"] += 1
                 bucket = examples.setdefault(f"file:{key}", [])
@@ -287,6 +350,7 @@ def main() -> int:
                                    **result["examples"][klass][0]})  # type: ignore[index]
             if keys or "classes" in result:
                 log.write(json.dumps(result) + "\n")
+                log.flush()
             if seen % 5000 == 0:
                 print(f"{seen} files, {atoms} atoms, {dict(totals)}",
                       flush=True)
@@ -297,7 +361,7 @@ def main() -> int:
     print(json.dumps({k: v for k, v in summary.items() if k != "examples"},
                      indent=1))
     unexpected = {k: v for k, v in totals.items()
-                  if not k.startswith("expected:")}
+                  if not k.removeprefix("file:").startswith("expected:")}
     summary["unexpected"] = sum(unexpected.values())
     (options.output / "summary.json").write_text(
         json.dumps(summary, indent=1) + "\n", "utf-8")

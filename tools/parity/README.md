@@ -27,10 +27,27 @@ Agreement between the legacy parser, the C++ rewrite and the Rust port shows
 the ports are faithful, not that they are right: a bug all three share passes
 `legacy`, `rust` and `fuzz`. `gemmi` is the outside check. A difference there
 is a question for the PDB format spec, settled per class; known format
-extensions are counted as `expected:*` (`expected:resname-col21`: a
-4-character residue name in columns 18-21, which we keep and gemmi reads as
-part of a 2-character chain). Blank occupancy / B-factor columns are not
-compared (we store 0, as legacy did; gemmi its defaults 1.0 / 20.0).
+extensions are counted as `expected:*`:
+
+- `expected:resname-col21`: a 4-character residue name in columns 18-21; we
+  keep it, gemmi reads column 21 as part of a 2-character chain.
+- `expected:nonstandard-charge`, `expected:unknown-element`: the element and
+  charge columns hold something else (PDBQT files put AutoDock atom types
+  there); we keep the text, gemmi drops the charge and reads the element as X.
+- `expected:gemmi-refuses-charge` (per file): text that is no charge in
+  columns 79-80 makes gemmi refuse the whole file; we keep the text.
+- `expected:mmcif-file` (per file): an mmCIF file uploaded as PDB; gemmi
+  refuses it, our parser reads its ATOM rows as garbage atoms. The website
+  refuses mmCIF uploads since 2026-12-05.
+- `expected:star-coordinates` (per file): coordinates printed as `*****`
+  (too wide for the column); we refuse those atoms, gemmi reads the stars as
+  0.
+- `expected:read-past-end` (per file): gemmi stops at the first `END`; we
+  read on, as legacy did, so structures pasted after an `END` are read too.
+  The atoms before the `END` are still compared.
+
+Blank occupancy / B-factor columns are not compared (we store 0, as legacy
+did; gemmi its defaults 1.0 / 20.0).
 
 The dumps behind these checks: `bin/compare_parsers --dump-json <file>` (every
 record, its type, text and every parsed field) and `--dump-atoms <file>` (one
