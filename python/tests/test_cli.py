@@ -249,17 +249,19 @@ class CLITests(unittest.TestCase):
         whole = self.run_tool("zdunsplit", str(source))
         self.assertEqual(joined.stdout, whole.stdout)
 
-    def test_multimer_serials_stay_numeric_past_the_column(self) -> None:
-        """Atom serials start over after 99999 instead of overflowing."""
+    def test_multimer_copies_keep_the_monomer_serials(self) -> None:
+        """Every copy keeps the input's serials, so none overflows the column."""
         source = DATA / "ZDOCK" / "mzdock.out"  # 24 copies
         with tempfile.TemporaryDirectory() as directory:
             name = self.structure(directory, *[ATOM] * 4200)
+            monomer = [
+                int(line[6:11]) for line in Path(name).read_text(encoding="utf-8").splitlines()
+            ]
             result = self.run_tool("createmultimer", "-r", name, str(source))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         serials = [int(line[6:11]) for line in result.stdout.splitlines()]
-        self.assertEqual(len(serials), 24 * 4200)
-        self.assertEqual(serials[99998:100001], [99999, 1, 2])
+        self.assertEqual(serials, monomer * 24)
 
 
 if __name__ == "__main__":
