@@ -43,8 +43,8 @@ work log for that effort.
     work), d3e3c78 (`master`, what production runs) and this branch. Every
     output differs from `master` only where a fix intends it: the restored
     81-82 column ZDATOM charge (the branch writes what 224aab8 wrote; 3.4
-    million lines), atom serials that start over after 99999 instead of
-    `*****` (one job with 115,400 atoms), and C2 M-ZDOCK and M-ZDOCK
+    million lines), M-ZDOCK copies that keep the monomer's atom serials
+    instead of numbering on past 99999 into `*****` (one job with 115,400 atoms), and C2 M-ZDOCK and M-ZDOCK
     without `-r` in `pruning` and `constraints`, which fail before.
     `zdsplit` matches `master`; 224aab8 dropped the last partial chunk.
   - The C++ suite (also under ASan and UBSan), the Python tests and the

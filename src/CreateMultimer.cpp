@@ -50,14 +50,13 @@ void CreateMultimer::doCreate() {
   TransformMultimer t(z);
   const auto m = rec.matrix();
   if (-1 == mer_) {
-    int serial = 0;
     for (int i = 0; i < z.symmetry(); ++i) {
       rec.setMatrix(t.txMultimer(m, pred, i));
       for (const auto &x : (allrecords_ ? rec.records() : rec.atoms())) {
         if (zdock::pdb::RecordType::ATOM == x->type() ||
             zdock::pdb::RecordType::HETATM == x->type()) {
-          // the serial column holds five digits: start over after 99999
-          x->asAtom().serialNum = serial++ % 99999 + 1;
+          // each copy keeps the monomer's serials (as with -m and createlig
+          // -c): they fit the five-digit column, and CONECT records stay valid
           x->asAtom().residue.chainId =
               TransformMultimer::CHAINS[i].c_str()[0];
         }
