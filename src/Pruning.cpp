@@ -73,7 +73,8 @@ void Pruning::prune() {
       poses0.push_back(
           txm_.txMultimer(pdb.matrix(), v[i], 0)); // "left side" of "receptor"
       poses1.push_back(
-          txm_.txMultimer(pdb.matrix(), v[i], 2)); // "right side" of "receptor"
+          txm_.txMultimer(pdb.matrix(), v[i],
+                          2 % zdock_.symmetry())); // "right side" of "receptor"
     }
   } else {
     for (size_t i = 0; i < n; ++i) {

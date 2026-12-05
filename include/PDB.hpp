@@ -63,6 +63,9 @@ protected:
 
   void copyFrom_(const PDB &p, RecordMap &records);
 
+  //! the first model with atoms, or null for a structure without models
+  const Model *firstModel_() const;
+
   std::vector<Model> models_;   //!< zero or more models
   std::vector<Record> records_; //!< all records
   std::vector<Record> atoms_;   //!< just atoms
@@ -99,7 +102,7 @@ public:
   size_t nmodels() const;
   //! get all records (see Record)
   const std::vector<Record> &records() const;
-  //! get atom records (see Record)
+  //! get atom records (see Record); those of the first model, if any
   const std::vector<Record> &atoms() const;
   //! get ATOM/HETATM by serial
   const Record &operator[](const int serial) const;

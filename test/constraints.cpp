@@ -63,3 +63,15 @@ TEST_CASE("Malformed constraint records are rejected", "[constraints]") {
 
   REQUIRE_THROWS_WITH(input >> constraint, "Constraint format error");
 }
+
+TEST_CASE("Constraint records accept CRLF and negative residue numbers",
+          "[constraints]") {
+  // Invariant: line endings do not matter and PDB residue numbers may be negative.
+  std::istringstream input("13 CA GLU A -5 101 CA ASP b -12 7.3 MIN\r\n");
+  zdock::Constraint constraint;
+
+  REQUIRE_NOTHROW(input >> constraint);
+  REQUIRE(constraint.recCoord.resNum == -5);
+  REQUIRE(constraint.ligCoord.resNum == -12);
+  REQUIRE(constraint.constraintType == zdock::Constraint::MIN);
+}

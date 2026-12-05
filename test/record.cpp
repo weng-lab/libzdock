@@ -1474,3 +1474,95 @@ TEST_CASE("Structural family fields parse into the pinned typed values",
   REQUIRE(caveat->as<zdock::pdb::CaveatRecord>().text == "SOME WARNING TEXT");
 }
 }
+
+TEST_CASE("Shared fixture corpus round-trips", "[record-parity]") {
+  // Invariant: the shared record fixture corpus (test/data/
+  // record_fixtures.pdb -- the same file the Rust port suite and the
+  // legacy-vs-modern parity harness consume) round-trips line by line:
+  // every line parses, renders back to itself under the file's implied
+  // PDBRUN output version, and re-parses stably. The corpus carries its
+  // own PDBRUN switches as USER PDBRUN lines, exactly as production
+  // files do.
+  std::ifstream in(test::getpath("record_fixtures.pdb"));
+  REQUIRE(in);
+  std::string line;
+  zdock::pdb::ParseContext context;
+  while (std::getline(in, line)) {
+    CAPTURE(line);
+    const auto parsed = zdock::pdb::Record::parse(line, context);
+    REQUIRE(parsed.has_value());
+    const zdock::pdb::WriteContext writeContext{context.pdbrunVersion};
+    REQUIRE(parsed->chars(writeContext) == line);
+    zdock::pdb::ParseContext again = context;
+    const auto reread = zdock::pdb::Record::parse(parsed->chars(writeContext), again);
+    REQUIRE(reread.has_value());
+    REQUIRE(reread->chars(writeContext) == line);
+  }
+}
+
+TEST_CASE("USER subtypes match case-insensitively", "[record-user]") {
+  // Invariant: a subtype's case never changes the record kind (strncasecmp).
+  const std::pair<const char *, RecordType> cases[] = {
+      {"USER  pdbrun  5", RecordType::USER_PDBRUN},
+      {"USER  radius   1.250", RecordType::USER_RADIUS},
+      {"USER  Window     1.000", RecordType::USER_WINDOW},
+      {"USER  MarkName x", RecordType::USER_MARKNAME},
+  };
+  for (const auto &[line, type] : cases) {
+    zdock::pdb::ParseContext context;
+    const auto record = zdock::pdb::Record::parse(line, context);
+    REQUIRE(record.has_value());
+    CHECK(record->type() == type);
+  }
+  zdock::pdb::ParseContext context;
+  CHECK(zdock::pdb::Record::parse("USER  GFX begin lines", context)
+            ->as<zdock::pdb::UserGfxBeginRecord>()
+            .primitive == zdock::pdb::GfxType::LINES);
+}
+
+TEST_CASE("A bare USER GFX line is a generic USER record", "[record-user]") {
+  // Invariant: classification reads no character past the end of the line.
+  zdock::pdb::ParseContext context;
+  const std::string line = "USER  GFX ";
+  const auto record = zdock::pdb::Record::parse(
+      std::string_view(line.data(), line.size()), context);
+  REQUIRE(record.has_value());
+  CHECK(record->type() == RecordType::USER);
+}
+
+TEST_CASE("v5 USER number tokens of any size are bounded", "[record-user]") {
+  // Invariant: long, huge, and partial numbers neither overflow nor render junk.
+  const auto render = [](const char *line) {
+    zdock::pdb::ParseContext context;
+    context.pdbrunVersion = 5;
+    return zdock::pdb::Record::parse(line, context)
+        ->chars(zdock::pdb::WriteContext{5});
+  };
+  CHECK(render("USER  BGCOLOR 0.123456789012 1 1") ==
+        "USER  BGCOLOR 0.123 0.000 0.000");
+  CHECK(render("USER  COLOR red 99999999 0 0") ==
+        "USER  COLOR red 99999999.000 0.000 0.000");
+  CHECK(render("USER  CHAIN -9223372036854775808 1") == "USER  CHAIN 0 1");
+  CHECK(render("USER  GFX LABEL 1 2 3 text") ==
+        "USER  GFX LABEL     1.000     2.000     3.000 \"text\"");
+}
+
+TEST_CASE("Unrepresentable coordinates render as stars", "[record-atom]") {
+  // Invariant: no NaN or out-of-range value is written as a valid position.
+  for (const double x : {std::nan(""), HUGE_VAL, -HUGE_VAL, 1e9, -1e300}) {
+    zdock::pdb::Record record(RecordType::ATOM);
+    record.asAtom().xyz[0] = x;
+    CHECK(record.chars().substr(30, 8) == "********");
+  }
+}
+
+TEST_CASE("Non-ASCII bytes keep their column", "[record-atom]") {
+  // Invariant: one byte is one column, and it survives a round trip.
+  const std::string line =
+      "ATOM      1  C\xe9  ALA A   1      11.000  12.000  13.000  1.00  2.00";
+  zdock::pdb::ParseContext context;
+  const auto record = zdock::pdb::Record::parse(line, context);
+  REQUIRE(record.has_value());
+  CHECK(record->asAtom().xyz[0] == 11.0);
+  CHECK(record->chars() == line);
+}

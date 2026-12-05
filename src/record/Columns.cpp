@@ -54,8 +54,10 @@ bool scanFixed(std::string_view field, bool keepPoint, std::uint64_t *digits,
   if (keepPoint && i < n && field[i] == '.') {
     ++i;
     while (i < n && std::isdigit(static_cast<unsigned char>(field[i]))) {
-      d = d * 10 + static_cast<std::uint64_t>(field[i] - '0');
-      ++m;
+      if (total < kMaxIntDigits) { // later digits cannot change the value
+        d = d * 10 + static_cast<std::uint64_t>(field[i] - '0');
+        ++m;
+      }
       ++total;
       anyDigit = true;
       ++i;
@@ -69,6 +71,24 @@ bool scanFixed(std::string_view field, bool keepPoint, std::uint64_t *digits,
   return total <= cap;
 }
 
+// The signed value of a scanned Int; the digits may have wrapped, so the
+// negation stays in unsigned arithmetic.
+std::int64_t intValue(std::uint64_t digits, bool negative) {
+  return static_cast<std::int64_t>(negative ? std::uint64_t{0} - digits
+                                            : digits);
+}
+
+// The value of a scanned Real. Accepted fields divide once, by an exact
+// power of ten; only a rejected field can have more fraction digits.
+double realValue(std::uint64_t digits, int fraction, bool negative) {
+  double v = static_cast<double>(digits);
+  if (negative)
+    v = -v;
+  for (; fraction > kMaxRealDigits; fraction -= kMaxRealDigits)
+    v /= kPow10[kMaxRealDigits];
+  return v / kPow10[fraction];
+}
+
 } // namespace
 
 bool parseFixedInt(std::string_view field, std::int64_t *value) {
@@ -76,8 +96,7 @@ bool parseFixedInt(std::string_view field, std::int64_t *value) {
   int m = 0;
   bool negative = false;
   const bool ok = scanFixed(field, false, &d, &m, &negative);
-  std::int64_t v = static_cast<std::int64_t>(d);
-  *value = negative ? -v : v;
+  *value = intValue(d, negative);
   return ok;
 }
 
@@ -86,10 +105,7 @@ bool parseFixedReal(std::string_view field, double *value) {
   int m = 0;
   bool negative = false;
   const bool ok = scanFixed(field, true, &d, &m, &negative);
-  double v = static_cast<double>(d);
-  if (negative)
-    v = -v;
-  *value = v / kPow10[m];
+  *value = realValue(d, m, negative);
   return ok;
 }
 
@@ -157,8 +173,7 @@ bool ColumnReader::readInt(int width, std::int64_t *value) {
   int m = 0;
   bool negative = false;
   const bool ok = scanFixed(field, false, &d, &m, &negative);
-  std::int64_t v = static_cast<std::int64_t>(d);
-  *value = negative ? -v : v;
+  *value = intValue(d, negative);
   return ok;
 }
 
@@ -179,10 +194,7 @@ bool ColumnReader::readReal(int width, double *value) {
   int m = 0;
   bool negative = false;
   const bool ok = scanFixed(field, true, &d, &m, &negative);
-  double v = static_cast<double>(d);
-  if (negative)
-    v = -v;
-  *value = v / kPow10[m];
+  *value = realValue(d, m, negative);
   return ok;
 }
 
@@ -290,13 +302,15 @@ void ColumnWriter::writeReal(double value, const ColumnSpec &spec) {
     value = -value;
   for (int i = 0; i < places; i++)
     value *= 10.0;
-  int intval = static_cast<int>(value + 0.5);
-
-  if (places + (places == 0 ? 1 : 2) > static_cast<int>(width)) {
+  // NaN, infinity, and values past the exact integer range of a double
+  // have no fixed-point text
+  if (!(value < 1e15) ||
+      places + (places == 0 ? 1 : 2) > static_cast<int>(width)) {
     std::fill_n(out_ + offset, width, '*');
     return;
   }
 
+  std::int64_t intval = static_cast<std::int64_t>(value + 0.5);
   char *const p = out_ + offset;
   char *place = p + width - 1;
   for (; place >= p + width - places; place--) {
