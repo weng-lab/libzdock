@@ -33,6 +33,11 @@
 //       [--files-from <list>] [--max-files N] [--max-lines N]
 //       [--all-extensions] [--quiet]
 //
+//   bin/compare_parsers --dump-atoms <file>
+//       emit every atom record's parsed fields, ZDATOM included, one JSON
+//       array per line (see dumpAtomsFile); the input of the Rust parity
+//       check and tools/parity/gemmi_check.py.
+//
 //   bin/compare_parsers --dump-json <file>
 //       emit the modern parser's records for one file as one JSON line
 //       ({"records":[{"line","type","text","fields"},...]}) with the
@@ -683,7 +688,8 @@ std::string emitModernFields(const zdock::pdb::Record &r) {
     if (l.xyz.has_value())
       for (int i = 0; i < 3; ++i)
         os << (i ? "," : "") << "\"xyz[" << i << "]\":" << jsonReal((*l.xyz)[i]);
-    os << ",\"text\":" << jsonStr(l.text);
+    // a label without a position has no xyz fields: no leading comma
+    os << (l.xyz.has_value() ? "," : "") << "\"text\":" << jsonStr(l.text);
     break;
   }
   default:
@@ -743,6 +749,59 @@ int dumpJsonFile(const std::string &path) {
   return 0;
 }
 
+// Emits every atom record of one file (ATOM, HETATM, SIGATM) as one JSON
+// array per line, with every parsed atom field, ZDATOM records included
+// (whose --dump-json fields carry only the mark_sur values):
+//   [line, type, serialNum, name, altLoc, resName, chainId, seqNum,
+//    insertCode, x, y, z, occupancy|null, tempFactor|null, element,
+//    charge, segid, null | [type, surface, rad, segid, chg]]
+// The input of the Rust parity check and of tools/parity/gemmi_check.py.
+int dumpAtomsFile(const std::string &path) {
+  std::ifstream in(path);
+  if (!in) {
+    fprintf(stderr, "cannot open %s\n", path.c_str());
+    return 2;
+  }
+  const auto optReal = [](const std::optional<double> &v) {
+    return v.has_value() ? jsonReal(*v) : std::string("null");
+  };
+  std::string line;
+  std::size_t lineNo = 0;
+  zdock::pdb::ParseContext context;
+  while (readRecordLine(in, line)) {
+    ++lineNo;
+    zdock::pdb::ParseContext lineContext;
+    lineContext.pdbrunVersion = context.pdbrunVersion;
+    const auto parsed = zdock::pdb::Record::parse(line, lineContext);
+    context.pdbrunVersion = lineContext.pdbrunVersion;
+    if (!parsed.has_value() || !parsed->isAtom())
+      continue;
+    const auto &a = parsed->asAtom();
+    std::ostringstream os;
+    os << "[" << lineNo << "," << static_cast<int>(parsed->type()) << ","
+       << jsonInt(a.serialNum) << "," << jsonStr(a.name) << ","
+       << jsonChar(a.altLoc) << "," << jsonStr(a.residue.name) << ","
+       << jsonChar(a.residue.chainId) << "," << jsonInt(a.residue.seqNum)
+       << "," << jsonChar(a.residue.insertCode);
+    for (int i = 0; i < 3; ++i)
+      os << "," << jsonReal(a.xyz[i]);
+    os << "," << optReal(a.occupancy) << "," << optReal(a.tempFactor) << ","
+       << jsonStr(a.element) << "," << jsonStr(a.charge) << ","
+       << jsonStr(a.segid) << ",";
+    if (a.zdatom.has_value()) {
+      const auto &z = *a.zdatom;
+      os << "[" << jsonInt(z.type) << "," << jsonInt(z.surface) << ","
+         << jsonReal(z.rad) << "," << jsonStr(z.segid) << ","
+         << jsonReal(z.chg) << "]";
+    } else {
+      os << "null";
+    }
+    os << "]\n";
+    std::fputs(os.str().c_str(), stdout);
+  }
+  return 0;
+}
+
 // Classifies a difference between the current and the bb0032c baseline:
 // the pre-fb720ad ZDATOM 80-column truncation and the pre-ea22558 unbounded
 // v5 USER %s reads are expected; everything else is unexpected.
@@ -789,21 +848,23 @@ BaselineClass classifyBaseline(const std::string &line,
 
 int main(int argc, char **argv) {
   Options options;
-  // the dump mode takes a single file, before or after the flag
-  bool dumpJson = false;
-  for (int i = 1; i < argc; ++i)
-    if (std::string(argv[i]) == "--dump-json")
-      dumpJson = true;
-  if (dumpJson) {
+  // the dump modes take a single file, before or after the flag
+  for (const std::string flag : {"--dump-json", "--dump-atoms"}) {
+    bool dump = false;
+    for (int i = 1; i < argc; ++i)
+      if (argv[i] == flag)
+        dump = true;
+    if (!dump)
+      continue;
     const char *path = nullptr;
     for (int i = 1; i < argc; ++i)
-      if (std::string(argv[i]) != "--dump-json")
+      if (argv[i] != flag)
         path = argv[i];
     if (!path) {
-      fprintf(stderr, "usage: %s --dump-json <file>\n", argv[0]);
+      fprintf(stderr, "usage: %s %s <file>\n", argv[0], flag.c_str());
       return 2;
     }
-    return dumpJsonFile(path);
+    return flag == "--dump-json" ? dumpJsonFile(path) : dumpAtomsFile(path);
   }
   if (argc < 2) {
     fprintf(stderr,
