@@ -83,3 +83,37 @@ jobs:
           "$MAKE" cpp-test
           "$MAKE" python-test
           "$MAKE" python-check
+
+  sanitizers:
+    name: C++ suite under ASan and UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Build and run the C++ tests
+        run: >-
+          make -j2 cpp-test
+          CXXFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS"
+          LDFLAGS="-fsanitize=address,undefined"
+
+  rust:
+    name: Rust crate and differential fuzz test
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install --profile minimal --component clippy --component rustfmt "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+
+      - name: Check and test
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
