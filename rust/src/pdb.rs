@@ -255,6 +255,32 @@ impl Pdb {
         &self.records
     }
 
+    /// Every record, to change in place. Coordinates changed here do not
+    /// reach [`Pdb::matrix`]; use [`Pdb::set_matrix`] for those.
+    pub fn records_mut(&mut self) -> &mut [Record] {
+        &mut self.records
+    }
+
+    /// The atoms of [`Pdb::atoms`], to change in place (the same caveat as
+    /// [`Pdb::records_mut`] for coordinates).
+    pub fn atoms_mut(&mut self) -> impl Iterator<Item = &mut Record> {
+        let indices: &[usize] = match self.first_model() {
+            Some(m) => &self.models[m].atoms,
+            None => &self.atoms,
+        };
+        // indices ascend (atoms are appended in file order)
+        let mut wanted = indices.iter().copied().peekable();
+        self.records
+            .iter_mut()
+            .enumerate()
+            .filter_map(move |(i, r)| {
+                (wanted.peek() == Some(&i)).then(|| {
+                    wanted.next();
+                    r
+                })
+            })
+    }
+
     /// The atoms: those of the first model with atoms, if there are models.
     pub fn atoms(&self) -> impl ExactSizeIterator<Item = &Record> {
         self.atom_indices().iter().map(|&i| &self.records[i])

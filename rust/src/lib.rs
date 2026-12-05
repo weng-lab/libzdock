@@ -22,6 +22,7 @@
 //! [`LigandTransform`] / [`MultimerTransform`] the docking transforms (on
 //! nalgebra, re-exported as [`nalgebra`]).
 
+pub mod cli;
 mod columns;
 mod constraints;
 mod cscan;

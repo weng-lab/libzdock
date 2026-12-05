@@ -185,6 +185,89 @@ fn strtod(buf: &[u8]) -> Option<f64> {
     Some(if negative { -value } else { value })
 }
 
+/// glibc `strtod` at the start of `s` (no leading whitespace): the value
+/// and the bytes it used, or `None` when nothing converts or the value is
+/// out of range (`ERANGE`: an overflow, or a nonzero value that underflows
+/// to a subnormal or zero), as `std::stod` fails.
+pub(crate) fn strtod_prefix(s: &[u8]) -> Option<(f64, usize)> {
+    let sign = usize::from(matches!(s.first(), Some(b'+' | b'-')));
+    let negative = s.first() == Some(&b'-');
+    let body = &s[sign..];
+    let starts =
+        |word: &[u8]| body.len() >= word.len() && body[..word.len()].eq_ignore_ascii_case(word);
+    let signed = |x: f64| if negative { -x } else { x };
+    if starts(b"infinity") {
+        return Some((signed(f64::INFINITY), sign + 8));
+    }
+    if starts(b"inf") {
+        return Some((signed(f64::INFINITY), sign + 3));
+    }
+    if starts(b"nan") {
+        let mut used = 3;
+        if body.get(3) == Some(&b'(') {
+            let n = body[4..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            if body.get(4 + n) == Some(&b')') {
+                used = 5 + n;
+            }
+        }
+        return Some((signed(f64::NAN), sign + used));
+    }
+    let (value, used, nonzero) = if starts(b"0x") {
+        let digits = &body[2..];
+        let int = digits.iter().take_while(|b| b.is_ascii_hexdigit()).count();
+        let mut end = int;
+        if digits.get(end) == Some(&b'.') {
+            end += 1 + digits[end + 1..]
+                .iter()
+                .take_while(|b| b.is_ascii_hexdigit())
+                .count();
+        }
+        if !digits[..end].iter().any(u8::is_ascii_hexdigit) {
+            (0.0, 1, false) // no hex digit: only the "0" converts
+        } else {
+            let mut used = end;
+            if matches!(digits.get(end), Some(b'p' | b'P')) {
+                let tail = &digits[end + 1..];
+                let es = usize::from(matches!(tail.first(), Some(b'+' | b'-')));
+                let n = tail[es..].iter().take_while(|b| b.is_ascii_digit()).count();
+                if n > 0 {
+                    used = end + 1 + es + n;
+                }
+            }
+            let nonzero = digits[..end].iter().any(|&b| b != b'0' && b != b'.');
+            (parse_hex(&digits[..used])?, 2 + used, nonzero)
+        }
+    } else {
+        let int = body.iter().take_while(|b| b.is_ascii_digit()).count();
+        let mut end = int;
+        if body.get(end) == Some(&b'.') {
+            end += 1 + body[end + 1..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+        }
+        if !body[..end].iter().any(u8::is_ascii_digit) {
+            return None;
+        }
+        let mut used = end;
+        if matches!(body.get(end), Some(b'e' | b'E')) {
+            let tail = &body[end + 1..];
+            let es = usize::from(matches!(tail.first(), Some(b'+' | b'-')));
+            let n = tail[es..].iter().take_while(|b| b.is_ascii_digit()).count();
+            if n > 0 {
+                used = end + 1 + es + n;
+            }
+        }
+        let nonzero = body[..end].iter().any(|b| (b'1'..=b'9').contains(b));
+        (parse_decimal(&body[..used])?, used, nonzero)
+    };
+    let range_error = value.is_infinite() || (nonzero && !value.is_normal());
+    (!range_error).then_some((signed(value), sign + used))
+}
+
 /// A decimal mantissa with an optional exponent; an exponent with no digits
 /// is not part of the number. `None` without a mantissa digit.
 fn parse_decimal(body: &[u8]) -> Option<f64> {

@@ -11,7 +11,8 @@ repository-root folder `rust/`, without changing the C++ tree or its
 observable behavior.
 
 Status: **record layer complete (R0–R7), PDB wrapper and ZDOCK reader
-ported (P1), transforms (P2) and constraints (P3) ported**; this document is the living plan and
+ported (P1), transforms (P2), constraints (P3) and the seven tools (P4)
+ported**; this document is the living plan and
 work log for that effort.
 
 ## Progress log
@@ -197,6 +198,23 @@ work log for that effort.
   the C++ suite; `tests/differential_constraints.rs` compares the C++
   `operator>>`/`operator<<` on mutated lines (250,000 on two seeds, no
   difference). Next: the seven tools.
+
+- **P4 — the seven tools (2026-12-05)**: `rust/src/bin/` holds `zdsplit`,
+  `zdunsplit`, `centroids`, `createlig`, `createmultimer`, `constraints`
+  and `pruning`, named and behaving as the C++ tools: the same options
+  (GNU `getopt`, permuting, glibc's messages), the same usage and error
+  output and exit codes, the same files and standard output. What they
+  share is `libpdb::cli` (`parseInt`/`parseDouble`, `copath` with its
+  trailing-slash quirk, record and ZDOCK output). Kept quirks: a negative
+  `-n` means all predictions in `centroids` and is out of range in
+  `createlig`/`createmultimer`, as the C++ `size_t` conversion has it.
+  `tests/tools.rs` builds the C++ tools with GNU make into a scratch
+  directory and runs both on 75 cases (every tool, every format, the
+  error paths), comparing status, stderr, written files and stdout;
+  coordinates may differ in the last printed digit, and none did.
+  `pruning` on 10,000 predictions runs as fast as the C++ one (2.9 s)
+  with identical output. Next: run the tools on the production corpus
+  (`/zdockdata/tests/libzdock`) and switch the server to them.
 
 ## Role of the C++ rewrite
 

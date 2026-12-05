@@ -22,10 +22,19 @@ than bit for bit. `Constraints` reads constraint files as `zdock::Constraints`
 does, `std::regex` backtracking and `stoi`/`stod` range errors included.
 
 Status: **record layer complete (R0–R7); `Pdb`, `Zdock` (P1), the
-transforms (P2) and the constraints (P3) ported** — see
+transforms (P2), the constraints (P3) and the seven tools (P4) ported** — see
 [`docs/libpdb-rust-port-plan.md`](../docs/libpdb-rust-port-plan.md) for the
 plan, the pinned semantics, and the phase gates. The C++ test suite in
 [`test/record.cpp`](../test/record.cpp) is the executable specification.
+
+## The tools
+
+`cargo build --release` builds the seven command-line tools as the C++
+build names them: `zdsplit`, `zdunsplit`, `centroids`, `createlig`,
+`createmultimer`, `constraints` and `pruning` (in `target/release/`). They
+take the same options and write the same output; `tests/tools.rs` checks
+them against the C++ tools (it builds those with GNU make in a scratch
+directory, so it needs `make`, a C++ compiler and the submodules).
 
 ## Building and testing
 
