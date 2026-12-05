@@ -134,6 +134,17 @@ work log for that effort.
   full C++ suite (2011 assertions, 58 cases) and the Python integration
   tests green.
 
+- **Corpus parity (2026-12-05)**: `rust/examples/dump_json.rs` emits the
+  crate's records in the C++ dump formats (`--dump-json`: every record's
+  type, text and parsed fields; `--dump-atoms`: every atom field, ZDATOM
+  records' standard fields included), and `tools/parity/run_all.sh` runs
+  every check in one go: the Rust output byte for byte against the C++
+  output on every file of the frozen snapshot (`rust_parity.py`) and on
+  mutated files covering 75 of the 82 record types (`rust_fuzz.py`), and
+  our atom fields against gemmi, an independent reader
+  (`gemmi_check.py`). Data and per-run results:
+  `/zdockdata/tests/libzdock`.
+
 ## Role of the C++ rewrite
 
 The C++ modernization (see `libpdbpp-rewrite-plan.md`) is complete and is the
@@ -248,6 +259,6 @@ no C++ file modified.
   `publish = false`, and the crate is not wired into the GNU make build, CI,
   or any release flow. A CI Rust job MAY be added together with that first
   consumer.
-- **Differential check against the frozen legacy snapshot**: deferred — the
-  ported golden suite alone gates R7; the snapshot comparison MAY be
-  revisited when the crate gains its first consumer.
+- **Differential check against the frozen legacy snapshot**: deferred at
+  R0 (the ported golden suite alone gated R7); done 2026-12-05, see the
+  corpus parity entry in the progress log.

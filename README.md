@@ -248,6 +248,8 @@ CXXFLAGS='-O2 -g'`.
 
 The Python package and integration tests use [uv](https://docs.astral.sh/uv/). `make test` creates the environment from `python/uv.lock`; use `make python-check` to run isort, Black, mypy, and pylint. To run every suite (C++, Python, Rust) in a container with nothing else installed: `docker build -t libzdock-test . && docker run --rm libzdock-test`. The Python package can also be developed independently with `uv --directory python sync --dev`.
 
+`tools/test-all.sh` runs those same suites without a container. `tools/parity/run_all.sh` runs them and then every full-corpus check: the C++ parser against the frozen legacy output, the Rust port against the C++ one byte for byte, file-level fuzzing of both, and an independent reader (gemmi). It writes one results folder per run; see [tools/parity/README.md](tools/parity/README.md#running-everything).
+
 
 CONSTRAINT FILES
 ----------------
