@@ -246,7 +246,7 @@ default compiler is the platform's `c++`. Override tools and flags on the
 command line, for example `make CXX=clang++` or `gmake CXX=g++
 CXXFLAGS='-O2 -g'`.
 
-The Python package and integration tests use [uv](https://docs.astral.sh/uv/). `make test` creates the environment from `python/uv.lock`; use `make python-check` to run isort, Black, mypy, and pylint. The Python package can also be developed independently with `uv --directory python sync --dev`.
+The Python package and integration tests use [uv](https://docs.astral.sh/uv/). `make test` creates the environment from `python/uv.lock`; use `make python-check` to run isort, Black, mypy, and pylint. To run every suite in a container with nothing else installed: `docker build -t libzdock-test . && docker run --rm libzdock-test`. The Python package can also be developed independently with `uv --directory python sync --dev`.
 
 
 CONSTRAINT FILES

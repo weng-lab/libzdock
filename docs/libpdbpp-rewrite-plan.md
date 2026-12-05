@@ -32,18 +32,25 @@ work log for that effort.
   ZDATOM record-buffer overrun (fixed here in df7ab1d) and the 80-column
   ZDATOM charge truncation (restored here in fb720ad). No backport to
   `master` for now: the old ZDOCK server is down.
-- **Merge gates for this branch**: the full replay on the z012 harness
-  (`harness/make-bundle.sh` → install → `replay-fixed replay-raw
-  replay-prepped compare collect`, plus `tests/regression`) and the Python
-  pre-commit hooks (`uv`-based isort/black/mypy/pylint) must pass before
-  merging; neither has run against the final state of this branch yet.
-- **CI status**: CI has not run on this branch — the workflow triggers on
-  pushes to `master` and `agv/modernize` and on pull requests only, and the
-  branch push did not start a run. Before merging, a draft PR from
-  `pdbcpprewrite` must show green Ubuntu GCC, Ubuntu Clang, and macOS jobs
-  (plus the pre-commit job). The branch itself is not protected; `master`
-  is. The local clang and libc++ builds are development checks only; Apple
-  Clang still has to pass in real CI before merging.
+- **Merge gates for this branch** (checked 2026-12-05, the z012 harness
+  being retired):
+  - The legacy snapshot compare (`tools/parity/snapshot.py compare`) over
+    78,188 files and 219,219,231 records: 0 unexpected differences.
+  - Every tool (`createlig` with `-c`, `-a` and several `-n`, `centroids`,
+    `createmultimer` with `-a` and `-m`, `pruning`, `constraints`,
+    `zdsplit` / `zdunsplit`) on 420 production jobs (150 ZDOCK, 120 ZDOCK
+    with filtering, 150 M-ZDOCK), built from 224aab8 (before the 2026
+    work), d3e3c78 (`master`, what production runs) and this branch. Every
+    output differs from `master` only where a fix intends it: the restored
+    81-82 column ZDATOM charge (the branch writes what 224aab8 wrote; 3.4
+    million lines), atom serials that start over after 99999 instead of
+    `*****` (one job with 115,400 atoms), and C2 M-ZDOCK and M-ZDOCK
+    without `-r` in `pruning` and `constraints`, which fail before.
+    `zdsplit` matches `master`; 224aab8 dropped the last partial chunk.
+  - The C++ suite (also under ASan and UBSan), the Python tests and the
+    Python checks pass; CI runs on pushes to this branch.
+  - Still open before production uses this branch: a replay on the ZDOCK
+    dev queue, since the restored charge columns change the complex files.
 - **Pinned limit**: a charge too wide for the ZDATOM `%5.2f` field (input
   `-12.3`) renders as `*****` and the rendered line re-parses as UNKNOWN —
   the formatter's asterisk convention, pinned by the charge test.

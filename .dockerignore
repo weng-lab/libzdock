@@ -1,0 +1,12 @@
+**/.git
+**/.venv
+**/.uv-cache
+**/__pycache__
+**/.mypy_cache
+**/.pylint.d
+.cache
+bin
+build
+lib
+rust/target
+test/test
