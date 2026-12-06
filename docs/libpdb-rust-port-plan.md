@@ -213,8 +213,16 @@ work log for that effort.
   error paths), comparing status, stderr, written files and stdout;
   coordinates may differ in the last printed digit, and none did.
   `pruning` on 10,000 predictions runs as fast as the C++ one (2.9 s)
-  with identical output. Next: run the tools on the production corpus
-  (`/zdockdata/tests/libzdock`) and switch the server to them.
+  with identical output. On production data (2026-12-05, jumpy,
+  `tools/parity/tools_corpus.py`): all 41,531 job folders of
+  `/zdockdata/output` (37,052 with an output; 686 M-ZDOCK runs), the
+  server's calls plus complexes, pruning, splitting and a constraints filter
+  drawn from each job's atoms; 293,773 commands, every one identical in
+  status, errors and bytes (984 of them errors in both), not one coordinate
+  off in the last digit. Total time C++ / Rust: pruning 38.5 h / 40.5 h,
+  every other tool equal or faster. Results:
+  `/zdockdata/tests/libzdock/results/20261205-230113-tools-f13216fa4cde/`.
+  Next: switch the server to the Rust tools.
 
 ## Role of the C++ rewrite
 
