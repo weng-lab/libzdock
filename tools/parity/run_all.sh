@@ -8,6 +8,7 @@
 #
 #   tools/parity/run_all.sh [--data DIR] [--results DIR] [--jobs N]
 #       [--quick] [--only STAGE[,STAGE...]] [--skip STAGE[,STAGE...]]
+#       [--output-root DIR]
 #
 # Stages, in order:
 #   suite      tools/test-all.sh: C++ suite, Python tests and checks, the
@@ -23,12 +24,15 @@
 #   fuzz       rust_fuzz.py: mutated files through both, 4 seeds
 #   gemmi      gemmi_check.py: our atom parsing against gemmi, an
 #              independent reader (needs uv; gemmi is fetched pinned)
+#   tools      tools_corpus.py: the seven Rust tools against the C++ ones
+#              on every production job output (--output-root, default
+#              $ZDOCK_OUTPUT, else /zdockdata/output; skipped without it)
 #
 # --data holds legacy-snapshot/ (default: $ZDOCK_TESTS, else
 # /zdockdata/tests/libzdock). --results defaults to
 # <data>/results/<UTC date>-<commit>. --quick limits the corpus stages to
-# 2000 files and the fuzz to 1000 files a seed. Exit status: 0 when every
-# stage that ran passed.
+# 2000 files, the fuzz to 1000 files a seed and tools to 500 jobs. Exit
+# status: 0 when every stage that ran passed.
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -39,9 +43,10 @@ quick=0
 only=""
 skip=""
 gemmi_version=0.7.5
-stages=(suite build verify legacy rust fuzz gemmi)
+output_root=${ZDOCK_OUTPUT:-/zdockdata/output}
+stages=(suite build verify legacy rust fuzz gemmi tools)
 
-usage() { sed -n '5,32p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '5,35p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
     case "$1" in
     --data) data=$2; shift 2 ;;
@@ -50,6 +55,7 @@ while [ $# -gt 0 ]; do
     --quick) quick=1; shift ;;
     --only) only=$2; shift 2 ;;
     --skip) skip=$2; shift 2 ;;
+    --output-root) output_root=$2; shift 2 ;;
     -h | --help) usage ;;
     *) echo "unknown option: $1" >&2; usage ;;
     esac
@@ -63,9 +69,11 @@ mkdir -p "$results/bin" || exit 2
 summary=$results/summary.txt
 limit=()
 fuzz_files=10000
+tool_jobs=()
 if [ "$quick" = 1 ]; then
     limit=(--max-files 2000)
     fuzz_files=1000
+    tool_jobs=(--max-jobs 500)
 fi
 
 {
@@ -104,7 +112,18 @@ build() {  # an explicit chain: set -e is off inside run's if
         (cd "$repo/rust" && cargo build --locked --release --example dump_json) &&
         cp "$repo/bin/compare_parsers" "$repo/bin/zstdio" \
             "$repo/rust/target/release/examples/dump_json" "$bin/" &&
-        "$bin/compare_parsers" --dump-json "$repo/test/data/record_fixtures.pdb" >/dev/null
+        "$bin/compare_parsers" --dump-json "$repo/test/data/record_fixtures.pdb" >/dev/null &&
+        build_tools
+}
+tool_names=(centroids constraints createlig createmultimer pruning zdsplit zdunsplit)
+build_tools() {  # both builds of the seven tools, into <results>/bin/{cxx,rust}
+    make -C "$repo" -s -j"$jobs" all BIN_DIR="$bin/cxx" OBJ_DIR="$results/build" \
+        LIB_DIR="$results/build/lib" &&
+        (cd "$repo/rust" && cargo build --locked --release --bins) &&
+        mkdir -p "$bin/rust" &&
+        for t in "${tool_names[@]}"; do
+            cp "$repo/rust/target/release/$t" "$bin/rust/" || return 1
+        done
 }
 need_bin() {  # corpus stages need the frozen binaries
     [ -x "$bin/compare_parsers" ] && [ -x "$bin/dump_json" ] && [ -x "$bin/zstdio" ] \
@@ -149,6 +168,18 @@ gemmi() {
         "$repo/tools/parity/gemmi_check.py" --snapshot "$snap" \
         --output "$results/gemmi" --binary "$bin/compare_parsers" \
         --zstdio "$bin/zstdio" --jobs "$jobs" "${limit[@]}"
+}
+
+tools() {
+    if [ ! -d "$output_root" ]; then
+        echo "no job outputs at $output_root"
+        return 3
+    fi
+    [ -x "$bin/cxx/createlig" ] && [ -x "$bin/rust/createlig" ] \
+        || { echo "no tools in $bin: run the build stage"; return 1; }
+    python3 "$repo/tools/parity/tools_corpus.py" --root "$output_root" \
+        --cxx "$bin/cxx" --rust "$bin/rust" --output "$results/tools" \
+        --jobs "$jobs" "${tool_jobs[@]}"
 }
 
 for stage in "${stages[@]}"; do

@@ -34,7 +34,10 @@ build names them: `zdsplit`, `zdunsplit`, `centroids`, `createlig`,
 `createmultimer`, `constraints` and `pruning` (in `target/release/`). They
 take the same options and write the same output; `tests/tools.rs` checks
 them against the C++ tools (it builds those with GNU make in a scratch
-directory, so it needs `make`, a C++ compiler and the submodules).
+directory, so it needs `make`, a C++ compiler and the submodules). On
+production data, the `tools` stage of `tools/parity/run_all.sh` runs both
+on every job output in `/zdockdata/output`: on 2026-12-05 all 293,773
+commands on 41,531 jobs were identical.
 
 ## Building and testing
 

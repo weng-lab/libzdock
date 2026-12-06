@@ -22,6 +22,7 @@ tools/parity/run_all.sh --only rust,gemmi --jobs 24
 | `rust` | `rust_parity.py`: the Rust record layer against the C++ one on every snapshot file, `--dump-json` and `--dump-atoms` | byte-identical |
 | `fuzz` | `rust_fuzz.py`: mutated files (seeds weighted by record kind, PDBRUN switches) through both, 4 seeds | byte-identical |
 | `gemmi` | `gemmi_check.py`: our atom fields against [gemmi](https://gemmi.readthedocs.io/), an independent reader (pinned, fetched by `uv`) | no unexpected differences |
+| `tools` | `tools_corpus.py`: the seven Rust tools against the C++ ones on every job of `/zdockdata/output` (`--output-root`), run from the job folder as the server runs them: the server's calls, complexes, all records, pruning, splitting, and a constraints filter drawn from the job's own atoms | same status, errors, files and bytes (coordinates may differ in the last digit) |
 
 Agreement between the legacy parser, the C++ rewrite and the Rust port shows
 the ports are faithful, not that they are right: a bug all three share passes
@@ -70,10 +71,17 @@ with `--data` or `$ZDOCK_TESTS`).
       <stage>.log       each stage's full output
       bin/              the exact binaries the run used
       uncommitted.diff  when the checkout had changes
-      rust/ fuzz-N/ gemmi/   per-stage details (summary.json, differing files)
+      rust/ fuzz-N/ gemmi/ tools/   per-stage details (summary.json,
+                        differing files; tools/differences.jsonl)
   archive/              earlier one-off runs (2026-11-05 parity runs, the
                         2026-12-05 tool-by-tool merge check, plant probe)
 ```
+
+The `tools` stage needs the job outputs (`/zdockdata/output`, mounted on
+jumpy and zdock-shell) and takes about two hours on 48 cores for all 41,531
+jobs, most of it pruning; with `--quick` it samples 500. First full run
+(2026-12-05, `results/20261205-230113-tools-f13216fa4cde`): 293,773
+commands, every one identical between the builds.
 
 Needs: a C++17 compiler, GNU make, libzstd headers (`zstdio`), the pinned Rust
 toolchain, Python 3 and `uv` (for `gemmi` and the Python suites).
