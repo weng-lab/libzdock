@@ -84,6 +84,15 @@ fn lower(b: u8) -> u8 {
 
 /// glibc `%lf` at `pos` (whitespace already skipped): collects the characters
 /// the scanner accepts, then converts them with `strtod`.
+///
+/// This is the glibc the C++ library was written and run against (Ubuntu 14.04's
+/// 2.19, read the same through 2.40). Later glibc reads some malformed numbers
+/// differently, measured on 2.19, 2.39, 2.41, 2.42 and 2.43: 2.41 reads
+/// `nan(chars)` (2.19 stops after `nan`) and fails an unclosed `nan(`; 2.42
+/// fails an incomplete exponent (2.19 reads `1e`, `1e+`, `0x1p` as 1); 2.43
+/// fails a hex prefix and point without a digit (2.19 reads `0x.` as 0). The
+/// port keeps 2.19's reading on every glibc (`tests/differential_zdock.rs`
+/// checks it against the C++ reader under such a glibc).
 fn scan_real(s: &[u8], pos: &mut usize) -> Option<f64> {
     let at = |i: usize| s.get(i).copied();
     let mut i = *pos;
@@ -549,21 +558,35 @@ mod tests {
         sscanf(line.as_bytes(), convs).len()
     }
 
-    /// Invariant: the conversions read exactly as far as glibc does, so the
-    /// field count that classifies a ZDOCK line matches the C reader (cases
-    /// from a probe of glibc 2.43).
+    /// Invariant: the conversions read exactly as far as glibc 2.19 does (the
+    /// C++ reader's glibc), so the field count that classifies a ZDOCK line
+    /// matches it (cases from a probe of glibc 2.19, identical on 2.39; the
+    /// comments give what glibc 2.43 reads instead).
     #[test]
     fn sscanf_field_counts_match_glibc() {
         let rd = [Conv::Real, Conv::Int];
         for (line, n) in [
             ("0e5\t3", 2),
-            ("1e\t3", 2),
-            ("1ex 3", 1),
+            ("1e\t3", 2),  // 2.43: 0 (from 2.42 an incomplete exponent fails)
+            ("1ex 3", 1),  // 2.43: 0
+            ("1e+ 3", 2),  // 2.43: 0
+            ("1E-x 3", 1), // 2.43: 0
+            ("1e+5 3", 2),
             ("0x 3", 0),
-            ("0x. 3", 2),
-            ("0x1p 3", 2),
+            ("0x. 3", 2),   // 2.43: 0 (from 2.43 a hex number needs a digit)
+            ("0x.p1 3", 1), // 2.43: 0
+            ("0x1p 3", 2),  // 2.43: 0
+            ("0x1.p 3", 2), // 2.43: 0
+            ("0x1p-2x 3", 1),
+            ("0x.8p1 3", 2),
+            ("00x1 3", 1),
+            ("1e5e 3", 1),
             ("-nan 3", 2),
-            ("nan(1) 3", 1),
+            ("nan(1) 3", 1),   // 2.43: 2 (from 2.41 the parenthesis is read)
+            ("nan(a_b) 3", 1), // 2.43: 2
+            ("nan( 3", 1),     // 2.43: 0
+            ("nanx 3", 1),
+            ("infx 3", 1),
             ("infin 3", 0),
             ("infinity 3", 2),
             ("- 3", 0),

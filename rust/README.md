@@ -55,6 +55,17 @@ do the same for the ZDOCK reader and the PDB wrapper on mutated files, and
 on every fixture prediction (the PDB and transform ones need the Eigen
 submodule, `contrib/eigen`).
 
+The ZDOCK reader parses with `sscanf`, and the port reads numbers as the
+glibc the C++ library was written against did (Ubuntu 14.04's 2.19, read the
+same through 2.40). glibc 2.41, 2.42 and 2.43 each changed how `%lf` reads
+some malformed numbers (`nan(1)`, `1e`, `0x1p`, `0x.`; `src/cscan.rs` has
+the table), so on a host with glibc 2.41 or newer `differential_zdock` runs
+its C++ side on glibc 2.39 in a container, and refuses to run without it:
+
+```bash
+LIBPDB_CXX_RUN="$PWD/../tools/legacy-glibc/run" cargo test --test differential_zdock
+```
+
 ```bash
 LIBPDB_FUZZ_SEED=7 LIBPDB_FUZZ_LINES=1000000 cargo test --release --test differential
 LIBPDB_FUZZ_SEED=7 LIBPDB_ZDOCK_FILES=200000 cargo test --release --test differential_zdock

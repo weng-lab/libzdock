@@ -8,6 +8,13 @@
 //!
 //! Deterministic by default; `LIBPDB_FUZZ_SEED` and `LIBPDB_ZDOCK_FILES`
 //! select another or a longer run.
+//!
+//! The C++ reader parses with glibc's `sscanf`, and the port reproduces the
+//! glibc it was written against (2.19; `src/cscan.rs`), which later glibc
+//! changed for malformed numbers (2.41, 2.42, 2.43). On a host with glibc 2.41
+//! or newer the C++ side must run on an older one: `LIBPDB_CXX_RUN` names a
+//! command the compiler and the driver are run through, such as
+//! `../tools/legacy-glibc/run` (glibc 2.39 in a container).
 
 use libpdb::{Structure, Zdock};
 use std::fmt::Write as _;
@@ -25,11 +32,44 @@ fn cxx_driver() -> &'static Path {
     DRIVER.get_or_init(build_driver)
 }
 
+/// A command for the C++ side: through `$LIBPDB_CXX_RUN` when it is set.
+fn cxx_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    match std::env::var_os("LIBPDB_CXX_RUN").filter(|r| !r.is_empty()) {
+        Some(runner) => {
+            let mut c = Command::new(runner);
+            c.arg(program);
+            c
+        }
+        None => Command::new(program),
+    }
+}
+
+/// The C++ side's glibc must read numbers as 2.19 does: 2.40 or older.
+fn check_glibc() {
+    let out = cxx_command("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output()
+        .expect("getconf GNU_LIBC_VERSION");
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let minor = text
+        .strip_prefix("glibc 2.")
+        .and_then(|m| m.split('.').next())
+        .and_then(|m| m.parse::<u32>().ok());
+    assert!(
+        minor.is_some_and(|m| m <= 40),
+        "the C++ reader would run on {text:?}, whose sscanf reads malformed \
+         numbers differently from glibc 2.19 (src/cscan.rs); run it on an older \
+         glibc: LIBPDB_CXX_RUN=\"$PWD/../tools/legacy-glibc/run\" cargo test \
+         --test differential_zdock"
+    );
+}
+
 fn build_driver() -> PathBuf {
+    check_glibc();
     let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join("zdock_dump");
     let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
     let root = root();
-    let status = Command::new(&cxx)
+    let status = cxx_command(&cxx)
         .args(["-std=c++17", "-O1", "-o"])
         .arg(&exe)
         .arg("-I")
@@ -111,7 +151,7 @@ fn assert_agreement(files: &[Vec<u8>], tag: &str) {
     let list = dir.join("list");
     let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
     std::fs::write(&list, names.join("\n") + "\n").unwrap();
-    let output = Command::new(cxx_driver())
+    let output = cxx_command(cxx_driver())
         .stdin(std::fs::File::open(&list).unwrap())
         .stderr(Stdio::inherit())
         .output()
