@@ -5,7 +5,7 @@ name: CI
 
 on:
   push:
-    branches: [master, agv/modernize]
+    branches: [master, agv/modernize, pdbcpprewrite]
   pull_request:
 
 permissions:
@@ -83,3 +83,18 @@ jobs:
           "$MAKE" cpp-test
           "$MAKE" python-test
           "$MAKE" python-check
+
+  sanitizers:
+    name: C++ suite under ASan and UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Build and run the C++ tests
+        run: >-
+          make -j2 cpp-test
+          CXXFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS"
+          LDFLAGS="-fsanitize=address,undefined"
