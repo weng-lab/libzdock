@@ -66,6 +66,11 @@ its C++ side on glibc 2.39 in a container, and refuses to run without it:
 LIBPDB_CXX_RUN="$PWD/../tools/legacy-glibc/run" cargo test --test differential_zdock
 ```
 
+`tools/test-all.sh` does this by itself on such a host when Docker is
+there; without Docker (inside the test image, Ubuntu 26.04) it skips the two
+differential ZDOCK tests and says so, and CI's Rust job runs them on Ubuntu
+24.04.
+
 ```bash
 LIBPDB_FUZZ_SEED=7 LIBPDB_FUZZ_LINES=1000000 cargo test --release --test differential
 LIBPDB_FUZZ_SEED=7 LIBPDB_ZDOCK_FILES=200000 cargo test --release --test differential_zdock
