@@ -193,7 +193,7 @@ pub fn record_bytes(record: &Record) -> Vec<u8> {
 
 /// Writes records, one per line.
 pub fn write_records<'a>(
-    out: &mut impl Write,
+    out: &mut (impl Write + ?Sized),
     records: impl IntoIterator<Item = &'a Record>,
 ) -> std::io::Result<()> {
     for r in records {

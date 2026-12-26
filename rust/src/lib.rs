@@ -20,7 +20,8 @@
 //! Beyond the record layer, [`Zdock`] ports the (M-)ZDOCK output parser
 //! (`zdock::ZDOCK`), [`Pdb`] the PDB file wrapper (`zdock::PDB`), and
 //! [`LigandTransform`] / [`MultimerTransform`] the docking transforms (on
-//! nalgebra, re-exported as [`nalgebra`]).
+//! nalgebra, re-exported as [`nalgebra`]); [`tools`] holds the structure
+//! tools (`createlig`, `centroids`, `createmultimer`) as library calls.
 
 pub mod cli;
 mod columns;
@@ -35,6 +36,7 @@ mod reader;
 mod record;
 mod record_text;
 mod record_type;
+pub mod tools;
 mod transform;
 mod zdock;
 
