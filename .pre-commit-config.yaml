@@ -54,6 +54,18 @@ repos:
             "--allow-past-years",
           ]
       - id: insert-license
+        name: License headers (Rust)
+        files: .*\.rs$
+        args:
+          [
+            "--license-filepath",
+            "copyright.txt",
+            "--comment-style",
+            "//",
+            "--use-current-year",
+            "--allow-past-years",
+          ]
+      - id: insert-license
         name: License headers (Markdown)
         files: .*\.md$
         exclude: ^\.codex/

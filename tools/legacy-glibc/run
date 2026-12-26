@@ -1,0 +1,17 @@
+#!/bin/sh
+# Copyright (c) 2019-2026 Arjan van der Velde, Weng Lab
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Runs a command on glibc 2.39 (the Dockerfile beside this script), with the
+# repository mounted at its own path and the caller's uid, so a C++ driver
+# built and run through it reads numbers as the legacy glibc 2.19 did:
+#
+#   LIBPDB_CXX_RUN="$PWD/../tools/legacy-glibc/run" cargo test --test differential_zdock
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+image=libzdock-legacy-glibc
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+    docker build -q -t "$image" "$here" >/dev/null
+fi
+exec docker run --rm -i -v "$root:$root" -w "$PWD" -u "$(id -u):$(id -g)" "$image" "$@"

@@ -3,6 +3,89 @@ Copyright (c) 2019-2026 Arjan van der Velde, Weng Lab
 SPDX-License-Identifier: BSD-2-Clause
 -->
 
+# Parity and corpus tests
+
+## Running everything
+
+```console
+tools/parity/run_all.sh                 # every stage, full corpus
+tools/parity/run_all.sh --quick         # corpus stages on 2000 files
+tools/parity/run_all.sh --only rust,gemmi --jobs 24
+```
+
+| Stage | What it checks | Passes when |
+|-------|----------------|-------------|
+| `suite` | `tools/test-all.sh`: C++ suite, Python tests and checks, Rust fmt/clippy/tests (incl. the line-level differential fuzz) | all green |
+| `build` | builds `compare_parsers`, `zstdio`, the Rust `dump_json` and copies them into `<results>/bin` (later builds in the checkout cannot change a running stage) | built |
+| `verify` | `snapshot.py verify`: the frozen legacy snapshot is intact | every chunk and file matches the manifest |
+| `legacy` | `snapshot.py compare`: the C++ parser against the legacy (bb0032c) output | only the expected classes (ZDATOM clamp, v5 tokens, salvage gains) |
+| `rust` | `rust_parity.py`: the Rust record layer against the C++ one on every snapshot file, `--dump-json` and `--dump-atoms` | byte-identical |
+| `fuzz` | `rust_fuzz.py`: mutated files (seeds weighted by record kind, PDBRUN switches) through both, 4 seeds | byte-identical |
+| `gemmi` | `gemmi_check.py`: our atom fields against [gemmi](https://gemmi.readthedocs.io/), an independent reader (pinned, fetched by `uv`) | no unexpected differences |
+| `tools` | `tools_corpus.py`: the seven Rust tools against the C++ ones on every job of `/zdockdata/output` (`--output-root`), run from the job folder as the server runs them: the server's calls, complexes, all records, pruning, splitting, and a constraints filter drawn from the job's own atoms | same status, errors, files and bytes (coordinates may differ in the last digit) |
+
+Agreement between the legacy parser, the C++ rewrite and the Rust port shows
+the ports are faithful, not that they are right: a bug all three share passes
+`legacy`, `rust` and `fuzz`. `gemmi` is the outside check. A difference there
+is a question for the PDB format spec, settled per class; known format
+extensions are counted as `expected:*`:
+
+- `expected:resname-col21`: a 4-character residue name in columns 18-21; we
+  keep it, gemmi reads column 21 as part of a 2-character chain.
+- `expected:nonstandard-charge`, `expected:unknown-element`: the element and
+  charge columns hold something else (PDBQT files put AutoDock atom types
+  there); we keep the text, gemmi drops the charge and reads the element as X.
+- `expected:gemmi-refuses-charge` (per file): text that is no charge in
+  columns 79-80 makes gemmi refuse the whole file; we keep the text.
+- `expected:mmcif-file` (per file): an mmCIF file uploaded as PDB; gemmi
+  refuses it, our parser reads its ATOM rows as garbage atoms. The website
+  refuses mmCIF uploads since 2026-12-05.
+- `expected:star-coordinates` (per file): coordinates printed as `*****`
+  (too wide for the column); we refuse those atoms, gemmi reads the stars as
+  0.
+- `expected:read-past-end` (per file): gemmi stops at the first `END`; we
+  read on, as legacy did, so structures pasted after an `END` are read too.
+  The atoms before the `END` are still compared.
+
+Blank occupancy / B-factor columns are not compared (we store 0, as legacy
+did; gemmi its defaults 1.0 / 20.0).
+
+The dumps behind these checks: `bin/compare_parsers --dump-json <file>` (every
+record, its type, text and every parsed field) and `--dump-atoms <file>` (one
+JSON array per ATOM/HETATM/SIGATM record with every atom field, ZDATOM
+records' standard fields included); `rust/examples/dump_json.rs` emits the
+same from the Rust crate.
+
+### Data and results
+
+The data lives outside git, on CephFS: `/zdockdata/tests/libzdock` (override
+with `--data` or `$ZDOCK_TESTS`).
+
+```
+/zdockdata/tests/libzdock/
+  README.md
+  legacy-snapshot/      frozen bb0032c output of the 78,188-file corpus (snapshot.py)
+  baseline/             the bb0032c baseline dump binary and its build notes
+  results/<UTC date>-<commit>[-dirty]/
+      summary.txt       one line per stage: PASS/FAIL, seconds
+      <stage>.log       each stage's full output
+      bin/              the exact binaries the run used
+      uncommitted.diff  when the checkout had changes
+      rust/ fuzz-N/ gemmi/ tools/   per-stage details (summary.json,
+                        differing files; tools/differences.jsonl)
+  archive/              earlier one-off runs (2026-11-05 parity runs, the
+                        2026-12-05 tool-by-tool merge check, plant probe)
+```
+
+The `tools` stage needs the job outputs (`/zdockdata/output`, mounted on
+jumpy and zdock-shell) and takes about two hours on 48 cores for all 41,531
+jobs, most of it pruning; with `--quick` it samples 500. First full run
+(2026-12-05, `results/20261205-230113-tools-f13216fa4cde`): 293,773
+commands, every one identical between the builds.
+
+Needs: a C++17 compiler, GNU make, libzstd headers (`zstdio`), the pinned Rust
+toolchain, Python 3 and `uv` (for `gemmi` and the Python suites).
+
 # Remote parity-harness runs
 
 How to run the legacy-vs-modern parser comparison (`tools/compare_parsers.cpp`,
@@ -98,8 +181,8 @@ committed.
 
 The legacy libpdb++ parser is being retired; its frozen output keeps the
 parity checks runnable after removal. The snapshot lives outside the
-repository — `parity-private/legacy-snapshot/` at first, moving to
-`/zdockdata` on CephFS — and never enters git.
+repository — `/zdockdata/tests/libzdock/legacy-snapshot` on CephFS
+(`parity-private/legacy-snapshot/` at first) — and never enters git.
 
 One-time build: the snapshot's dump side is the bb0032c parser (tag
 `legacy-final`), built out-of-tree against a bb0032c worktree with a
